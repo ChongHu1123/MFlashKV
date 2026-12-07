@@ -367,8 +367,14 @@ static void hbm_move_notify(struct dma_buf_attachment *attachment)
     struct kt_hbm_map *map=attachment->importer_priv;
     WARN_ON_ONCE(map->sgt);
 }
+/* The callback was renamed; 7.0 has the old name and 7.2 the new one. */
 static const struct dma_buf_attach_ops hbm_attach_ops={
-    .allow_peer2peer=true,.move_notify=hbm_move_notify
+    .allow_peer2peer=true,
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7,1,0)
+    .invalidate_mappings=hbm_move_notify
+#else
+    .move_notify=hbm_move_notify
+#endif
 };
 static int hbm_map(struct dma_buf *buffer,struct device *device,struct kt_hbm_map *map)
 {
