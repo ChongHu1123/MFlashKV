@@ -196,7 +196,7 @@ int create_context(const ContextOptions& options, IoContext** out) {
         return rc;
     if (rate <= 0)
         return -ENOTSUP;
-    c->wall_clock_hz = uint64_t(rate);
+    c->wall_clock_hz = uint64_t(rate) * 1000; // HIP reports kHz
 
     xrdma::BackendConfig config{};
     config.provider = provider;
