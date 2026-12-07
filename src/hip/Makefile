@@ -1,6 +1,7 @@
 ROOT := ../..
 HIPCC ?= hipcc
-# A built ROCm/rocm-xio tree: its rdma-ep provides the GPU-resident queue pair.
+# A built ROCm/rocm-xio tree: its rdma-ep provides the GPU-resident queue pair
+# and its nvme-ep the queue pair on a local SSD.
 XIO ?= $(HOME)/rocm-xio
 XIO_BUILD ?= $(XIO)/build
 XIO_LIB ?= $(XIO_BUILD)/librocm-xio.a
@@ -8,7 +9,7 @@ XIO_LIB ?= $(XIO_BUILD)/librocm-xio.a
 # with, so this build takes the same provider defines from its CMake cache.
 XIO_DEFS ?= $(shell sed -n -e 's/^\(GDA_[A-Z0-9]*\):BOOL=ON$$/-D\1/p' \
 	-e 's/^\(IONIC_FW_VERSION\):STRING=\(.*\)$$/-D\1=\2/p' $(XIO_BUILD)/CMakeCache.txt 2>/dev/null)
-XIO_INCLUDES ?= -I$(XIO)/src/include -I$(XIO)/src/common -I$(XIO)/src/endpoints/rdma-ep \
+XIO_INCLUDES ?= -I$(XIO)/src/include -I$(XIO)/src/common -I$(XIO)/src/endpoints/rdma-ep -I$(XIO)/src/endpoints/nvme-ep \
 	$(if $(wildcard $(XIO_BUILD)/_deps/rdma-core/install/include),-I$(XIO_BUILD)/_deps/rdma-core/install/include)
 XIO_LIBS ?= -lhsa-runtime64 -lhsakmt -ldl -lpthread
 # GPU architectures to generate code for, space separated.
@@ -23,9 +24,9 @@ BUILD ?= $(ROOT)/build/hip/$(subst $(space),+,$(strip $(ARCH)))/d$(DEPTH)
 override CPPFLAGS += -I$(ROOT)/include $(XIO_INCLUDES) $(XIO_DEFS) -DMFLASHKV_IO_DEPTH=$(DEPTH)
 # rocm-xio's device code is linked into the kernels at the final link (-fgpu-rdc).
 HIPFLAGS := -x hip -std=c++17 -O2 -Wall -Wextra -fPIC -fgpu-rdc $(addprefix --offload-arch=,$(ARCH)) -MMD -MP
-OBJECTS := $(addprefix $(BUILD)/,host.o batch_kernels.o)
+OBJECTS := $(addprefix $(BUILD)/,host.o batch_kernels.o direct_host.o direct_kernels.o)
 
-EXAMPLES := $(addprefix $(BUILD)/,read write)
+EXAMPLES := $(addprefix $(BUILD)/,read write direct_read direct_write)
 
 .PHONY: all
 all: $(BUILD)/libmflashkv_hip.a $(EXAMPLES)

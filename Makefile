@@ -4,7 +4,7 @@
 help:
 	@echo "make cuda                      Build the CUDA library and read/write examples"
 	@echo "make ascend                    Build the Ascend library and read/write examples"
-	@echo "make hip XIO=ROCM_XIO_TREE     Build the AMD HIP library and read/write examples"
+	@echo "make hip XIO=ROCM_XIO_TREE     Build the AMD HIP library and examples (verbs target, local SSD)"
 	@echo "make target TRANSPORT=verbs    Build the SSD target for CUDA and HIP"
 	@echo "make target TRANSPORT=urma     Build the SSD target for Ascend"
 	@echo "make target-hbm                Build the CUDA HBM target and owner"

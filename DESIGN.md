@@ -1,6 +1,6 @@
 # IoLink transport design
 
-MFlashKV lets an accelerator read and write 4 KiB blocks on an NVMe SSD. The Linux target owns the SSD controller and exports its queues. Each IoLink connects an accelerator to one NVMe I/O queue pair. The application chooses a link for each request and owns the payload buffers.
+MFlashKV lets an accelerator read and write 4 KiB blocks on an NVMe SSD. The Linux target owns the SSD controller and exports its queues. Each IoLink connects an accelerator to one NVMe I/O queue pair. The HIP local SSD backend has no target: the accelerator owns a queue pair on a controller in its own host. The application chooses a link for each request and owns the payload buffers.
 
 ## Batch interface
 
@@ -19,6 +19,7 @@ Every backend uses the same batch descriptors in `mflashkv`. Each provides its o
 |---|---|---|
 | NVIDIA CUDA | RoCEv2 to a target on the SSD host | [mflashkv::cuda](include/mflashkv/cuda.hpp) |
 | AMD HIP | RoCEv2 to a target on the SSD host, through rocm-xio's rdma-ep | [mflashkv::hip](include/mflashkv/hip.hpp) |
+| AMD HIP, local SSD | NVMe queue pair on an SSD in the same host, through rocm-xio's nvme-ep | [mflashkv::hip::direct](include/mflashkv/hip_direct.hpp) |
 | Ascend AIV | UDMA to a CPU target on the same host | [mflashkv::ascend](include/mflashkv/ascend.hpp) |
 
 For the public types, buffer lifetimes and error handling, see the [API guide](API_IOLINK.md).

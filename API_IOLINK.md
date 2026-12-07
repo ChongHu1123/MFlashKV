@@ -86,6 +86,16 @@ After outstanding work completes and the associated graphs have been retired, th
 
 Graph capture is not exercised by the examples. Cleanup follows the CUDA rules: stop submissions, then `hip::close_context` isolates the queue pair, synchronizes the GPU and releases the link, the registrations and the rocm-xio backend.
 
+### Local SSD
+
+`mflashkv::hip::direct` ([hip_direct.hpp](include/mflashkv/hip_direct.hpp)) drives an SSD in the same host through rocm-xio's nvme-ep and uses the same batch descriptors. Examples: [read](examples/hip/direct_read.cc), [write](examples/hip/direct_write.cc), [setup](examples/hip/direct.hpp).
+
+1. Call `direct::create_context` with the GPU and the NVMe controller. The context maps the controller's doorbells for the GPU and holds up to 64 payload registrations. The queue depth cannot exceed the controller's limit (CAP.MQES).
+2. Call `direct::prepare_link` for each NVMe I/O queue pair. There is no peer, so `direct::activate_link` only marks the link ready. A context can hold several links; their queue IDs count down from the first.
+3. Call `direct::register_buffer` for each caller-owned GPU range that starts on a 4 KiB boundary. Set each request's `lkey` to the registration's `lkey`, which here is an index into the context's registrations, and its address to a 4 KiB-aligned page inside that range. The SSD transfers the page by peer-to-peer DMA. rocm-xio accepts a range only if the SSD sees it as one contiguous mapping and returns `-ENOTSUP` otherwise; a power-of-two allocation of 2 MiB or more registers as one.
+
+`direct::submit_batches` writes the commands into the submission queue and rings the SSD's doorbell without waiting. `direct::finish_batches` polls the completion queue until each wave's deadline and takes no read policy: a page is complete when its CQE arrives. A request that names an unknown registration, an unaligned page or a page outside its registration rejects its wave before any command is written, and its requests report `NotCompleted`. A timeout or an invalid CQE stops the link and records the reason in `link.device->state.fault`, with the rejected entry in `state.rejected`. `direct::close_link` deletes the queue pair and `direct::close_context` also removes every registration.
+
 ## Ascend
 
 ### Connection and memory

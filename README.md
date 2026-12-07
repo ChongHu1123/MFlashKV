@@ -15,9 +15,10 @@ MFlashKV lets accelerator kernels read and write 4 KiB blocks on an NVMe SSD. Ea
 |---|---|---|
 | [NVIDIA CUDA](#cuda) | A GPU warp drives a RoCEv2 RC queue pair through DOCA GPUNetIO. | [Batch descriptors](include/mflashkv/batch.hpp), [CUDA API](include/mflashkv/cuda.hpp) |
 | [AMD HIP](#hip) | A GPU wavefront drives a RoCEv2 RC queue pair through [ROCm/rocm-xio](https://github.com/ROCm/rocm-xio)'s rdma-ep. | [Batch descriptors](include/mflashkv/batch.hpp), [HIP API](include/mflashkv/hip.hpp) |
+| [AMD HIP, local SSD](#hip-with-a-local-ssd) | A GPU wavefront drives an NVMe queue pair on an SSD in the same host through rocm-xio's nvme-ep. No target module or NIC. | [Batch descriptors](include/mflashkv/batch.hpp), [HIP direct API](include/mflashkv/hip_direct.hpp) |
 | [Ascend 950 AIV](#ascend) | An AIV drives a dedicated UDMA queue to segments exported by a local CPU URMA endpoint. | [Batch descriptors](include/mflashkv/batch.hpp), [Ascend API](include/mflashkv/ascend.hpp) |
 
-The application owns payload memory and chooses the link for each request. Every backend accepts the same descriptor array, device-side request counts and per-request status layout. Shared descriptors live in `mflashkv`. The `mflashkv::cuda`, `mflashkv::hip` and `mflashkv::ascend` APIs supply connection setup and kernel launch on their native streams. [API and ownership](API_IOLINK.md) · [Transport design](DESIGN.md)
+The application owns payload memory and chooses the link for each request. Every backend accepts the same descriptor array, device-side request counts and per-request status layout. Shared descriptors live in `mflashkv`. The `mflashkv::cuda`, `mflashkv::hip`, `mflashkv::hip::direct` and `mflashkv::ascend` APIs supply connection setup and kernel launch on their native streams. [API and ownership](API_IOLINK.md) · [Transport design](DESIGN.md)
 
 ## SSD access while the target module is active
 
@@ -34,7 +35,7 @@ Run `make` to list the available targets. Each initiator target builds its libra
 | Component | Requirements | Command |
 |---|---|---|
 | CUDA initiator | Linux x86-64, Hopper or newer GPU, RoCEv2 NIC supported by DOCA GPUNetIO verbs, C++17, CUDA Toolkit, DOCA 3.4, libibverbs and libmlx5 development files, and GPUDirect RDMA peer-memory support for GPU buffer registration | `make -j cuda DEPTH=256` |
-| HIP initiator | Linux x86-64, AMD GPU with ROCm and `hipcc`, C++17, a built [ROCm/rocm-xio](https://github.com/ROCm/rocm-xio) tree with the RDMA provider for the local RoCEv2 NIC, and DMA-BUF export of GPU memory for NIC registration | `make -j hip XIO=$ROCM_XIO DEPTH=256` |
+| HIP initiator | Linux x86-64, AMD GPU with ROCm and `hipcc`, C++17, a built [ROCm/rocm-xio](https://github.com/ROCm/rocm-xio) tree with the RDMA provider for the local RoCEv2 NIC, and DMA-BUF export of GPU memory for NIC registration. The local SSD path also needs the rocm-xio kernel module loaded | `make -j hip XIO=$ROCM_XIO DEPTH=256` |
 | Ascend initiator | Linux AArch64, Ascend 950 AIV, UDMA, CANN with Bisheng, matching ACLSHMEM source and library, HCCP headers, libRA and liburma | `make -j ascend` |
 | SSD target | Kernel build tree matching the running kernel, OFED for verbs or UBCORE for URMA | `make target TRANSPORT=verbs` or `make target TRANSPORT=urma` |
 | CUDA HBM target | Verbs target requirements plus the CUDA Toolkit | `make target-hbm` |
@@ -101,6 +102,24 @@ The [read](examples/hip/read.cc) and [write](examples/hip/write.cc) examples eac
    ```
 
 4. Exchange `$RUN_DIRECTORY/peer.bin` and connect the target as in step 4 of the CUDA example, then press Enter on the initiator.
+
+### HIP with a local SSD
+
+The [direct_read](examples/hip/direct_read.cc) and [direct_write](examples/hip/direct_write.cc) examples reach an SSD in the initiator's own host. rocm-xio's kernel module adds an NVMe I/O queue pair for the GPU beside the native `nvme` driver, which stays bound, so there is no `mflashkv_target.ko`, no endpoint exchange and no NIC. **A write overwrites the selected block** exactly as described [above](#ssd-access-while-the-target-module-is-active), and here a filesystem on the SSD can be mounted while a block is overwritten underneath it. Write only to an SSD whose contents you can lose.
+
+1. Build as for [HIP](#hip). The same command builds both transports.
+
+2. Load the rocm-xio kernel module and confirm that `/dev/rocm-xio` exists. The examples use namespace 1, the controller's highest I/O queue ID and a queue depth of 256. A QEMU-emulated controller is detected and its doorbells go through rocm-xio's PCI MMIO bridge device.
+
+3. Choose one command. A read saves the block to `$OUTPUT_FILE`. A write overwrites the selected block with exactly 4096 bytes from `$INPUT_FILE`.
+
+   ```sh
+   sudo build/hip/native/d256/direct_read "$GPU" /dev/nvme0 "$BLOCK" "$OUTPUT_FILE"
+   ```
+
+   ```sh
+   sudo build/hip/native/d256/direct_write "$GPU" /dev/nvme0 "$BLOCK" "$INPUT_FILE"
+   ```
 
 ### Ascend
 
