@@ -44,7 +44,7 @@ int main(int argc, char** argv) {
 
         io::ContextOptions options;
         options.gpu = std::stoi(argv[1]);
-        options.controller = argv[2];
+        example::select_controller(options, argv[2]);
         options.queue_depth = depth;
         check(io::create_context(options, &context), "create_context");
         std::vector<io::IoLink> link(links);

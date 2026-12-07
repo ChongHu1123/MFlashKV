@@ -8,8 +8,12 @@
 // AMD GPU initiator for an SSD in the same host. The GPU writes NVMe commands
 // into a queue pair of its own, rings the SSD's doorbells and reads the
 // completion queue itself, and the SSD moves payload to and from GPU memory
-// by peer-to-peer DMA. ROCm/rocm-xio's nvme-ep kernel module creates the queue
-// pair beside the native NVMe driver, so there is no target module and no NIC.
+// by peer-to-peer DMA. There is no NIC. The queue pair comes from one of two
+// owners of the controller:
+// - ROCm/rocm-xio's nvme-ep kernel module, which adds it beside the native NVMe
+//   driver (ContextOptions::controller), or
+// - the MFlashKV target module, which owns the SSD and hands this GPU some of
+//   its QIDs while the others serve remote initiators (ContextOptions::target).
 namespace mflashkv::hip::direct {
 namespace detail {
 struct BufferResources;
@@ -25,11 +29,16 @@ struct ContextOptions {
     int gpu = 0;
     const char* controller = nullptr;            // NVMe controller, e.g. /dev/nvme0
     const char* kernel_module = "/dev/rocm-xio"; // rocm-xio device node
+    // Set instead of `controller` to take local queues of the MFlashKV target
+    // module: its device node, e.g. /dev/mflashkv_target. The target fixes
+    // nsid and each QID's depth, and DoorbellPath is Bar0.
+    const char* target = nullptr;
+    uint32_t target_index = 0; // SSD index in the target
     uint32_t nsid = 1;
     uint64_t timeout_ns = 5000000000ULL;
     uint32_t queue_depth = 256; // entries of each link's NVMe queue pair
     // Queue ID of the first link; later links count down from it. Zero uses
-    // the controller's highest I/O queue ID.
+    // the controller's highest I/O queue ID, or the target's highest QID.
     uint32_t queue_id = 0;
     DoorbellPath doorbells = DoorbellPath::Auto;
 };

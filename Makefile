@@ -7,6 +7,7 @@ help:
 	@echo "make hip XIO=ROCM_XIO_TREE     Build the AMD HIP library and examples (verbs target, local SSD)"
 	@echo "make target TRANSPORT=verbs    Build the SSD target for CUDA and HIP"
 	@echo "make target TRANSPORT=urma     Build the SSD target for Ascend"
+	@echo "make target TRANSPORT=none     Build the SSD target for local HIP queues only"
 	@echo "make target-hbm                Build the CUDA HBM target and owner"
 
 cuda ascend hip:

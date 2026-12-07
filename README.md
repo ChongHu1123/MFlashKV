@@ -37,7 +37,7 @@ Run `make` to list the available targets. Each initiator target builds its libra
 | CUDA initiator | Linux x86-64, Hopper or newer GPU, RoCEv2 NIC supported by DOCA GPUNetIO verbs, C++17, CUDA Toolkit, DOCA 3.4, libibverbs and libmlx5 development files, and GPUDirect RDMA peer-memory support for GPU buffer registration | `make -j cuda DEPTH=256` |
 | HIP initiator | Linux x86-64, AMD GPU with ROCm and `hipcc`, C++17, a built [ROCm/rocm-xio](https://github.com/ROCm/rocm-xio) tree with the RDMA provider for the local RoCEv2 NIC, and DMA-BUF export of GPU memory for NIC registration. The local SSD path also needs the rocm-xio kernel module loaded | `make -j hip XIO=$ROCM_XIO DEPTH=256` |
 | Ascend initiator | Linux AArch64, Ascend 950 AIV, UDMA, CANN with Bisheng, matching ACLSHMEM source and library, HCCP headers, libRA and liburma | `make -j ascend` |
-| SSD target | Kernel build tree matching the running kernel, OFED for verbs or UBCORE for URMA | `make target TRANSPORT=verbs` or `make target TRANSPORT=urma` |
+| SSD target | Kernel build tree matching the running kernel, OFED for verbs or UBCORE for URMA. `TRANSPORT=none` needs neither and serves local HIP queues only | `make target TRANSPORT=verbs`, `make target TRANSPORT=urma` or `make target TRANSPORT=none` |
 | CUDA HBM target | Verbs target requirements plus the CUDA Toolkit | `make target-hbm` |
 
 ## Examples
@@ -121,7 +121,15 @@ The [direct_read](examples/hip/direct_read.cc) and [direct_write](examples/hip/d
    sudo build/hip/native/d256/direct_write "$GPU" /dev/nvme0 "$BLOCK" "$INPUT_FILE"
    ```
 
-4. To measure throughput, [direct_bench](examples/hip/direct_bench.cc) reads random 4 KiB blocks and never writes. Each round reads `BATCH` blocks on each of `LINKS` queue pairs; the defaults are 256 blocks, 200 rounds, a queue depth of 256 and one link.
+4. The same examples run against an SSD owned by the MFlashKV target module instead of rocm-xio's kernel module: pass the target's device node as the controller. The target then keeps exclusive ownership of the offline SSD as in the [CUDA](#cuda) setup, the rocm-xio kernel module is not needed, and the QIDs the examples do not take stay available to remote initiators. Each link takes the highest free QID, counting down. [Local queues](target/README.md#local-queues)
+
+   ```sh
+   make target TRANSPORT=none
+   sudo insmod target/mflashkv_target.ko bdfs="$SSD_BDF" serials="$SSD_SERIAL" queue_count=4 queue_depth=256
+   sudo build/hip/native/d256/direct_read "$GPU" /dev/mflashkv_target "$BLOCK" "$OUTPUT_FILE"
+   ```
+
+5. To measure throughput, [direct_bench](examples/hip/direct_bench.cc) reads random 4 KiB blocks and never writes. Each round reads `BATCH` blocks on each of `LINKS` queue pairs; the defaults are 256 blocks, 200 rounds, a queue depth of 256 and one link.
 
    ```sh
    sudo build/hip/native/d256/direct_bench "$GPU" /dev/nvme0 "$BATCH" "$ROUNDS" "$QUEUE_DEPTH" "$LINKS"

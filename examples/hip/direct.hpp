@@ -28,6 +28,15 @@ inline void save(const std::string& path, const void* data, size_t size) {
         throw std::runtime_error("Cannot write " + path);
 }
 
+// CONTROLLER names an NVMe controller for rocm-xio's kernel module, or the
+// MFlashKV target's device node when that module owns the SSD.
+inline void select_controller(io::ContextOptions& options, const char* path) {
+    if (!std::strncmp(path, "/dev/mflashkv_target", 20))
+        options.target = path;
+    else
+        options.controller = path;
+}
+
 struct Session {
     // Only page is registered for the SSD. The kernels read their metadata from device.
     struct Input {
@@ -53,7 +62,7 @@ struct Session {
             throw std::runtime_error("BLOCK_ID must be an unsigned decimal block number");
         io::ContextOptions options;
         options.gpu = std::stoi(argv[1]);
-        options.controller = argv[2];
+        select_controller(options, argv[2]);
         check(io::create_context(options, &context), "create_context");
         check(io::prepare_link(context, io::LinkOptions{}, &link), "prepare_link");
         check(io::activate_link(&link), "activate_link");

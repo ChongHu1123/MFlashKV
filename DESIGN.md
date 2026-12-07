@@ -1,6 +1,6 @@
 # IoLink transport design
 
-MFlashKV lets an accelerator read and write 4 KiB blocks on an NVMe SSD. The Linux target owns the SSD controller and exports its queues. Each IoLink connects an accelerator to one NVMe I/O queue pair. The HIP local SSD backend has no target: the accelerator owns a queue pair on a controller in its own host. The application chooses a link for each request and owns the payload buffers.
+MFlashKV lets an accelerator read and write 4 KiB blocks on an NVMe SSD. The Linux target owns the SSD controller and exports its queues. Each IoLink connects an accelerator to one NVMe I/O queue pair. The HIP local SSD backend runs in the SSD's own host: the accelerator owns a queue pair on the controller, either beside the native NVMe driver or as a QID that the target hands to it while its other QIDs serve remote initiators. The application chooses a link for each request and owns the payload buffers.
 
 ## Batch interface
 
