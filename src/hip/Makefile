@@ -26,7 +26,7 @@ override CPPFLAGS += -I$(ROOT)/include $(XIO_INCLUDES) $(XIO_DEFS) -DMFLASHKV_IO
 HIPFLAGS := -x hip -std=c++17 -O2 -Wall -Wextra -fPIC -fgpu-rdc $(addprefix --offload-arch=,$(ARCH)) -MMD -MP
 OBJECTS := $(addprefix $(BUILD)/,host.o batch_kernels.o direct_host.o direct_kernels.o)
 
-EXAMPLES := $(addprefix $(BUILD)/,read write direct_read direct_write)
+EXAMPLES := $(addprefix $(BUILD)/,read write direct_read direct_write direct_bench)
 
 .PHONY: all
 all: $(BUILD)/libmflashkv_hip.a $(EXAMPLES)

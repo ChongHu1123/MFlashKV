@@ -121,6 +121,12 @@ The [direct_read](examples/hip/direct_read.cc) and [direct_write](examples/hip/d
    sudo build/hip/native/d256/direct_write "$GPU" /dev/nvme0 "$BLOCK" "$INPUT_FILE"
    ```
 
+4. To measure throughput, [direct_bench](examples/hip/direct_bench.cc) reads random 4 KiB blocks and never writes. Each round reads `BATCH` blocks on each of `LINKS` queue pairs; the defaults are 256 blocks, 200 rounds, a queue depth of 256 and one link.
+
+   ```sh
+   sudo build/hip/native/d256/direct_bench "$GPU" /dev/nvme0 "$BATCH" "$ROUNDS" "$QUEUE_DEPTH" "$LINKS"
+   ```
+
 ### Ascend
 
 The [read](examples/ascend/read.cc) and [write](examples/ascend/write.cc) examples use AIV/UDMA and a DRAM-backed target on the same host. They run two ACLSHMEM ranks on distinct ACL device ordinals. Rank 0 (`DEVICE`) owns the link. Rank 1 (`PEER_DEVICE`) participates in symmetric allocation and runtime setup and teardown.
