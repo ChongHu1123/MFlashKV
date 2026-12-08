@@ -1,0 +1,6 @@
+# What the CI workflow builds and tests: one "repository pattern" per line.
+# repository is "upstream" (MiniMax-AI/MFlashKV) or "fork" (the repository the
+# workflow runs in); pattern is a branch name and may hold a "*", which also
+# matches "/".
+upstream main
+fork for-upstream/*

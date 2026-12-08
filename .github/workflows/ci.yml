@@ -1,0 +1,231 @@
+name: CI
+
+# Builds and tests the branches named in .github/ci-refs.txt: upstream's main
+# and this repository's for-upstream/* branches. None of those branches holds
+# this file, so nothing runs when one is pushed: the runs are nightly, by hand,
+# and on a pull request that changes the CI. See .ci/README.md.
+
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [main-ci]
+    paths:
+      - '.ci/**'
+      - '.github/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  UPSTREAM: MiniMax-AI/MFlashKV
+  # The rocm-xio the HIP backend is built against: the merge of
+  # ROCm/rocm-xio#243, the first commit whose mlx5 provider the backend runs on.
+  ROCM_XIO_REF: 7c40284ff7e72d975ffc12ca11ef0c0f0465bca5
+  # qemu-minimal v3.1.0, the first release with the storage fleet.
+  QEMU_MINIMAL_REF: c1f776553045c5de6dd6317efdce37a311f7f923
+
+defaults:
+  run:
+    shell: bash
+
+# A scheduled run does nothing unless the repository variable
+# CI_NIGHTLY_ENABLED is true, so that a copy of this file in another fork stays
+# quiet. The jobs after "refs" need it, so the guard is on that one alone.
+jobs:
+  refs:
+    name: Select the branches
+    if: ${{ github.event_name != 'schedule' || vars.CI_NIGHTLY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.select.outputs.matrix }}
+    steps:
+      - name: Check out the CI
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Resolve .github/ci-refs.txt
+        id: select
+        run: |
+          set -euo pipefail
+          matrix=$(.ci/refs.sh .github/ci-refs.txt "$UPSTREAM" "$GITHUB_REPOSITORY")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Branches"
+            echo
+            echo "| Repository | Branch | Commit |"
+            echo "| --- | --- | --- |"
+            jq -r '.include[] | "| \(.repository) | \(.ref) | \(.sha) |"' <<< "$matrix"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # The SSD target against Ubuntu's kernel headers and, where the branch has
+  # it, the HIP backend against rocm-xio. No GPU and no NIC.
+  build:
+    name: build (${{ matrix.slug }})
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: rocm/dev-ubuntu-24.04@sha256:bdc8e61026cbb844ede93d44d2c50055f51ebb2041906b60182bf3bee3139054 # 7.2.4
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.refs.outputs.matrix) }}
+    steps:
+      # Before the checkouts, which fall back to an archive download without it.
+      - name: Install git
+        run: |
+          set -euo pipefail
+          apt-get update -q
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git ca-certificates
+
+      - name: Check out the CI
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: ci
+          persist-credentials: false
+
+      - name: Check out ${{ matrix.repository }} ${{ matrix.ref }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Build
+        env:
+          CI_WORK: ${{ github.workspace }}/out/work
+          CI_RESULTS: ${{ github.workspace }}/out/results.tsv
+        run: |
+          mkdir -p out
+          bash ci/.ci/build.sh src
+
+      - name: Summarise
+        if: ${{ always() }}
+        env:
+          REF: ${{ matrix.ref }}
+          SHA: ${{ matrix.sha }}
+        run: bash ci/.ci/summary.sh "Build of $REF at $SHA" out/results.tsv >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-${{ matrix.slug }}
+          path: |
+            out/results.tsv
+            out/work/*.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The SSD target in a guest of qemu-tool's storage fleet, on the fleet's
+  # kernel, with an emulated RDMA NIC and QEMU's NVMe: load, export a queue
+  # endpoint, stop, unload. No initiator connects; see .ci/README.md.
+  guest:
+    name: guest (${{ matrix.slug }})
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.refs.outputs.matrix) }}
+    steps:
+      - name: Check out the CI
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: ci
+          persist-credentials: false
+
+      - name: Check out ${{ matrix.repository }} ${{ matrix.ref }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          path: src
+          persist-credentials: false
+
+      # guest-target.sh makes the same test; made here too so that no fleet is
+      # booted for a branch that has nothing to run in it.
+      - name: Does the branch's target take QEMU's NVMe?
+        id: gate
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if grep -qs 'module_param_array(vendors' src/target/mflashkv_target.c; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            reason="the tree's target has no vendors parameter, so it cannot take over QEMU's NVMe"
+            printf 'guest target\tskip\t%s\n' "$reason" > out/results.tsv
+            echo "::notice title=Guest test skipped::$REF: $reason"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require KVM
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        run: |
+          set -euo pipefail
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::/dev/kvm is not usable on this runner; the guests cannot boot without it"
+            exit 1
+          fi
+
+      # The fleet's container images and guest disk come to about 25 GB.
+      - name: Free disk space
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Boot the storage fleet and test the target on its server
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        id: fleet
+        timeout-minutes: 45
+        uses: sbates130272/qemu-tool-action@a7dfe830e1b92740632848fbfc964b2dcdc87854 # v2.3.0
+        with:
+          flavor: storage
+          qemu-tool-ref: ${{ env.QEMU_MINIMAL_REF }}
+          stack-name: mflashkv
+          gpu: optional
+          wait-for: rdma
+          wait-timeout: 900
+          run-on: server
+          copy: |
+            ci/.ci:ci
+            src:src
+          run: |
+            mkdir -p "$HOME/out"
+            export CI_WORK=$HOME/out/work CI_RESULTS=$HOME/out/results.tsv
+            bash "$HOME/ci/guest-target.sh" "$HOME/src"
+          fetch: |
+            out:${{ github.workspace }}/guest-out
+
+      - name: Summarise
+        if: ${{ always() }}
+        env:
+          REF: ${{ matrix.ref }}
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          fetched=$(find guest-out -name results.tsv 2>/dev/null | head -n 1)
+          bash ci/.ci/summary.sh "Guest test of $REF at $SHA" "${fetched:-out/results.tsv}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: guest-${{ matrix.slug }}
+          path: |
+            out/results.tsv
+            guest-out
+          if-no-files-found: ignore
+          retention-days: 7
