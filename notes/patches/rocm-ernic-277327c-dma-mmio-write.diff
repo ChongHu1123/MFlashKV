@@ -1,0 +1,78 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c1f0f80e..b5f93767 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -326,6 +326,24 @@ target_compile_definitions(rocm-ernic PRIVATE
+     GIT_SHA_SHORT="${ERNIC_GIT_SHA_SHORT}"
+ )
+ 
++# vfu_mmio_write() delivers a write to an address that is not guest memory,
++# such as another device's BAR. Only some libvfio-user trees have it, and
++# its header says which: a link test would need the library's own
++# dependencies on the line.
++find_file(ERNIC_VFIO_USER_HEADER vfio-user/libvfio-user.h
++    HINTS ${VFIO_USER_INCLUDE_DIRS})
++set(ERNIC_HAVE_VFU_MMIO_WRITE OFF)
++if(ERNIC_VFIO_USER_HEADER)
++    file(STRINGS "${ERNIC_VFIO_USER_HEADER}" ERNIC_VFU_MMIO_WRITE_DECL
++        REGEX "vfu_mmio_write")
++    if(ERNIC_VFU_MMIO_WRITE_DECL)
++        set(ERNIC_HAVE_VFU_MMIO_WRITE ON)
++        target_compile_definitions(rocm-ernic PRIVATE
++            ERNIC_HAVE_VFU_MMIO_WRITE)
++    endif()
++endif()
++message(STATUS "vfu_mmio_write: ${ERNIC_HAVE_VFU_MMIO_WRITE}")
++
+ target_link_directories(rocm-ernic PRIVATE
+     ${VFIO_USER_LIBRARY_DIRS}
+     ${IBVERBS_LIBRARY_DIRS}
+diff --git a/src/ernic_dma.c b/src/ernic_dma.c
+index c3d0b394..274889a2 100644
+--- a/src/ernic_dma.c
++++ b/src/ernic_dma.c
+@@ -59,6 +59,9 @@ void ernic_dma_destroy(struct ernic_dma *dma)
+ /* dma_xfer_piece()'s answer for a piece that needs too many entries */
+ #define DMA_PIECE_TOO_BIG 1
+ 
++/* The widest register write passed on to the client: one 64-bit register */
++#define DMA_MMIO_WRITE_MAX 8
++
+ /*
+  * Copy one piece of a transfer, of a non-zero @len, through one list: @len
+  * bytes at @off in the transfer's buffer, to or from @gpa. Returns 0,
+@@ -86,6 +89,18 @@ static int dma_xfer_piece(struct ernic_dma *dma, vfu_ctx_t *vfu_ctx,
+         return DMA_PIECE_TOO_BIG;
+     }
+     if (cnt <= 0) {
++#ifdef ERNIC_HAVE_VFU_MMIO_WRITE
++        /*
++         * Not guest memory the device has mapped. A write this small may be
++         * to a register of another device, such as the NVMe doorbell a peer
++         * rings through a memory region over that BAR, so hand it to the
++         * client, which delivers it to whatever owns the address.
++         */
++        if (write && len <= DMA_MMIO_WRITE_MAX &&
++            vfu_mmio_write(vfu_ctx, gpa, wbuf + off, len) == 0) {
++            return 0;
++        }
++#endif
+         return -EIO;
+     }
+ 
+diff --git a/src/ernic_dma.h b/src/ernic_dma.h
+index 715541a9..f94d9d0f 100644
+--- a/src/ernic_dma.h
++++ b/src/ernic_dma.h
+@@ -60,6 +60,11 @@ void ernic_dma_destroy(struct ernic_dma *dma);
+  * succeeds, even when ernic_dma_bus_master() says no, since it makes no
+  * memory request.
+  *
++ * A write of up to 8 bytes to an address that isn't guest memory is passed
++ * to the client as a register write, where libvfio-user has
++ * vfu_mmio_write(): that is how a peer rings another device's doorbell
++ * through a memory region over its BAR.
++ *
+  * Returns 0, or -EINVAL if the range wraps the address space, -EPERM if
+  * ernic_dma_bus_master() says no, or -EIO if any of it isn't guest memory
+  * the device may access that way. A failed read may have filled part of

@@ -1,0 +1,94 @@
+diff --git a/emulation/rocjitsu/cmake/rj_libvfio_user.cmake b/emulation/rocjitsu/cmake/rj_libvfio_user.cmake
+index e978a97708..945f34012d 100644
+--- a/emulation/rocjitsu/cmake/rj_libvfio_user.cmake
++++ b/emulation/rocjitsu/cmake/rj_libvfio_user.cmake
+@@ -112,4 +112,14 @@ target_compile_options(libvfio-user PRIVATE -w)
+ target_link_libraries(libvfio-user PRIVATE json-c)
+ set_target_properties(libvfio-user PROPERTIES POSITION_INDEPENDENT_CODE ON)
+ 
++# vfu_mmio_write() sends a write to a guest physical address the server has
++# no mapping for, which the client delivers to whatever owns it: another
++# device's register, for one. Only some libvfio-user trees have it.
++file(STRINGS ${libvfio-user_SOURCE_DIR}/include/libvfio-user.h _rj_vfu_mmio_write
++     REGEX "vfu_mmio_write")
++if(_rj_vfu_mmio_write)
++    target_compile_definitions(libvfio-user PUBLIC RJ_HAVE_VFU_MMIO_WRITE)
++endif()
++unset(_rj_vfu_mmio_write)
++
+ add_library(libvfio-user::libvfio-user ALIAS libvfio-user)
+diff --git a/emulation/rocjitsu/lib/rocjitsu/src/rocjitsu/vmm/vfu/vfio_device_host.cpp b/emulation/rocjitsu/lib/rocjitsu/src/rocjitsu/vmm/vfu/vfio_device_host.cpp
+index 292a33fd44..8824ec4f7e 100644
+--- a/emulation/rocjitsu/lib/rocjitsu/src/rocjitsu/vmm/vfu/vfio_device_host.cpp
++++ b/emulation/rocjitsu/lib/rocjitsu/src/rocjitsu/vmm/vfu/vfio_device_host.cpp
+@@ -1258,6 +1258,23 @@ simdojo::DmaAccessOutcome VfioDeviceHost::write_outcome(uint64_t guest_phys,
+   return simdojo::DmaAccessOutcome::Complete;
+ }
+ 
++namespace {
++
++// A store of one register's width to an address this transport cannot map as
++// memory may be to another device's register, such as the doorbell of a NIC
++// or of an NVMe controller the client emulates. The client delivers it.
++// Called with the context's lock held.
++bool write_peer_register([[maybe_unused]] vfu_ctx_t *ctx, [[maybe_unused]] uint64_t guest_phys,
++                         [[maybe_unused]] const void *data, [[maybe_unused]] std::size_t length) {
++#ifdef RJ_HAVE_VFU_MMIO_WRITE
++  return length <= sizeof(uint64_t) && vfu_mmio_write(ctx, guest_phys, data, length) == 0;
++#else
++  return false;
++#endif
++}
++
++} // namespace
++
+ simdojo::DmaAccessOutcome VfioDeviceHost::atomic_destination(uint64_t guest_phys, uint32_t width,
+                                                              bool to_guest) const {
+   if (target_grants_ == nullptr || client_session_ == nullptr) {
+@@ -1334,7 +1351,9 @@ simdojo::DmaAccessOutcome VfioDeviceHost::atomic_store(uint64_t guest_phys, uint
+     return outcome;
+   }
+   if (guest_regions_.reaches_uncovered(guest_phys, width)) {
+-    return simdojo::DmaAccessOutcome::Faulted;
++    return write_peer_register(ctx_, guest_phys, &value, width)
++               ? simdojo::DmaAccessOutcome::Complete
++               : simdojo::DmaAccessOutcome::Faulted;
+   }
+ 
+   std::vector<std::byte> sgl_storage(dma_sg_size());
+@@ -1342,7 +1361,9 @@ simdojo::DmaAccessOutcome VfioDeviceHost::atomic_store(uint64_t guest_phys, uint
+   if (vfu_addr_to_sgl(ctx_, reinterpret_cast<vfu_dma_addr_t>(guest_phys), width, sgl, 1,
+                       PROT_WRITE) != 1 ||
+       !vfu_sg_is_mappable(ctx_, sgl)) {
+-    return simdojo::DmaAccessOutcome::Faulted;
++    return write_peer_register(ctx_, guest_phys, &value, width)
++               ? simdojo::DmaAccessOutcome::Complete
++               : simdojo::DmaAccessOutcome::Faulted;
+   }
+ 
+   iovec segment{};
+@@ -1437,7 +1458,9 @@ simdojo::DmaAccessOutcome VfioDeviceHost::copy_guest_memory(uint64_t guest_phys,
+   // The library would build an address for every byte of a window, mapped or
+   // not, so a transfer reaching past a short mapping is refused whole here.
+   if (guest_regions_.reaches_uncovered(guest_phys, length)) {
+-    return simdojo::DmaAccessOutcome::Faulted;
++    return to_guest && write_peer_register(ctx_, guest_phys, data, length)
++               ? simdojo::DmaAccessOutcome::Complete
++               : simdojo::DmaAccessOutcome::Faulted;
+   }
+ 
+   VfioTargetGrants::PrepareResult targets;
+@@ -1474,7 +1497,12 @@ simdojo::DmaAccessOutcome VfioDeviceHost::copy_guest_memory(uint64_t guest_phys,
+     cursor = target.iova + target.length;
+   }
+   if (cursor < end && !prepare_gap(cursor, end)) {
+-    return simdojo::DmaAccessOutcome::Faulted;
++    // The guest has a window here that is not memory this transport can map:
++    // another device's BAR. A register-width store goes to the client.
++    return to_guest && targets.segments.empty() &&
++                   write_peer_register(ctx_, guest_phys, data, length)
++               ? simdojo::DmaAccessOutcome::Complete
++               : simdojo::DmaAccessOutcome::Faulted;
+   }
+ 
+   // Every remaining copy uses a retained local mapping and cannot report a

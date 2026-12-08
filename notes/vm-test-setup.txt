@@ -1,0 +1,20 @@
+MFlashKV VM test state (snoc-think), 2026-12-08. Both HIP PRs complete I/O in the
+qemu-tool storage flavor with these local pieces:
+
+  rocm-ernic   origin/develop 277327c + rocm-ernic-277327c-dma-mmio-write.diff
+               image ...rocm-ernic-sbates-fork:local-mmio-write
+  rocjitsu     rocm-systems develop 80065c5 + rocjitsu-80065c5-register-writes-clean.patch
+               (libvfio-user fork 3719c3a). The running image
+               ...rocm-rocjitsu-sbates-fork:local-mmio-write-vmlog is the same change
+               plus DEBUG log lines and RJ_LOG_GROUPS=VM. The clean patch was not rebuilt.
+  QEMU         pinned qemu.4cb9698 (unchanged). local-peer-mmio image built, not deployed.
+  stack        qemu-tool storage flavor + storage-overlay.xml + storage-doorbell.xml
+
+Needed in the client guest:
+  build for --offload-arch=gfx1250-strict and run with HSA_DISABLE_GFX12_STRICT=0 (preferred;
+      both PRs and rocm-xio rdma-ep loopback pass this way with the translation hook on)
+  or, for code built for plain gfx1250: HSA_HOTSWAP_ENABLE=0 (the B0-to-A0 hook mis-runs these objects)
+  rocm-xio built with -DGDA_IONIC=ON -DIONIC_FW_VERSION=1 (the emulated NIC is ionic RDMA v1)
+  rocm-xio workarounds: s_waitcnt on gfx1250, CONFIG_DMABUF_MOVE_NOTIFY check
+  amdgpu via /usr/local/bin/amdgpu-probe only (never plain modprobe)
+vm-rdma-op.sh runs one RDMA read/write across the two guests. gpudb.hip is the GPU doorbell reproducer.
