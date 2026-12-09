@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints a results file of build.sh or guest-target.sh as a Markdown table.
+# Prints a results file of the scripts in this directory as a Markdown table.
 #
 # usage: summary.sh TITLE RESULTS_FILE
 set -euo pipefail

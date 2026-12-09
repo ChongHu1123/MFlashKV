@@ -9,6 +9,16 @@ on:
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
+    inputs:
+      qemu-image:
+        description: QEMU image for the GPU jobs, in place of QEMU_IMAGE
+        type: string
+      rocjitsu-image:
+        description: rocjitsu image for the GPU jobs, in place of ROCJITSU_IMAGE
+        type: string
+      ernic-image:
+        description: rocm-ernic image for the GPU jobs, in place of ERNIC_IMAGE
+        type: string
   pull_request:
     branches: [main-ci]
     paths:
@@ -29,6 +39,14 @@ env:
   ROCM_XIO_REF: 7c40284ff7e72d975ffc12ca11ef0c0f0465bca5
   # qemu-minimal v3.1.0, the first release with the storage fleet.
   QEMU_MINIMAL_REF: c1f776553045c5de6dd6317efdce37a311f7f923
+  # The device servers the GPU jobs boot in place of the storage fleet's own:
+  # a QEMU with vfio-user-pci.x-peer-mmio, and a rocjitsu and a rocm-ernic that
+  # send a register store to another device's BAR as VFIO_USER_DMA_WRITE. One
+  # build, so the three tags share a stamp. While any of the three still says
+  # PLACEHOLDER the GPU jobs are skipped; see .ci/README.md.
+  QEMU_IMAGE: docker.io/sbates130272/batesste-ci-images-ubuntu-qemu-libvfio-user-peer-mmio:PLACEHOLDER
+  ROCJITSU_IMAGE: docker.io/sbates130272/batesste-ci-images-ubuntu-rocm-rocjitsu:PLACEHOLDER
+  ERNIC_IMAGE: docker.io/sbates130272/batesste-ci-images-ubuntu-rocm-ernic:PLACEHOLDER
 
 defaults:
   run:
@@ -45,6 +63,10 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.select.outputs.matrix }}
+      gpu: ${{ steps.images.outputs.gpu }}
+      qemu-image: ${{ steps.images.outputs.qemu }}
+      rocjitsu-image: ${{ steps.images.outputs.rocjitsu }}
+      ernic-image: ${{ steps.images.outputs.ernic }}
     steps:
       - name: Check out the CI
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -64,6 +86,49 @@ jobs:
             echo "| --- | --- | --- |"
             jq -r '.include[] | "| \(.repository) | \(.ref) | \(.sha) |"' <<< "$matrix"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # A job cannot read env in its own "if", so the decision is made here.
+      - name: Resolve the GPU jobs' images
+        id: images
+        env:
+          QEMU_INPUT: ${{ inputs.qemu-image }}
+          ROCJITSU_INPUT: ${{ inputs.rocjitsu-image }}
+          ERNIC_INPUT: ${{ inputs.ernic-image }}
+        run: |
+          set -euo pipefail
+          qemu=${QEMU_INPUT:-$QEMU_IMAGE}
+          rocjitsu=${ROCJITSU_INPUT:-$ROCJITSU_IMAGE}
+          ernic=${ERNIC_INPUT:-$ERNIC_IMAGE}
+          gpu=true
+          for ref in "$qemu" "$rocjitsu" "$ernic"; do
+            case $ref in
+              *PLACEHOLDER*) gpu=false ;;
+              *[!A-Za-z0-9._/:@-]*) echo "::error::not an image reference: $ref"; exit 1 ;;
+            esac
+          done
+          {
+            echo "gpu=$gpu"
+            echo "qemu=$qemu"
+            echo "rocjitsu=$rocjitsu"
+            echo "ernic=$ernic"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo
+            echo "### GPU jobs"
+            echo
+            if [ "$gpu" = true ]; then
+              echo "| Server | Image |"
+              echo "| --- | --- |"
+              echo "| QEMU | \`$qemu\` |"
+              echo "| rocjitsu | \`$rocjitsu\` |"
+              echo "| rocm-ernic | \`$ernic\` |"
+            else
+              echo "Skipped: QEMU_IMAGE, ROCJITSU_IMAGE or ERNIC_IMAGE is still a placeholder."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$gpu" = false ]; then
+            echo "::notice title=GPU jobs skipped::QEMU_IMAGE, ROCJITSU_IMAGE or ERNIC_IMAGE is still a placeholder"
+          fi
 
   # The SSD target against Ubuntu's kernel headers and, where the branch has
   # it, the HIP backend against rocm-xio. No GPU and no NIC.
@@ -190,7 +255,7 @@ jobs:
         if: ${{ steps.gate.outputs.run == 'true' }}
         id: fleet
         timeout-minutes: 45
-        uses: sbates130272/qemu-tool-action@a7dfe830e1b92740632848fbfc964b2dcdc87854 # v2.3.0
+        uses: sbates130272/qemu-tool-action@4c7e1526645350846c299197082643eba4cde2a7 # v2.4.0
         with:
           flavor: storage
           qemu-tool-ref: ${{ env.QEMU_MINIMAL_REF }}
@@ -226,6 +291,314 @@ jobs:
           name: guest-${{ matrix.slug }}
           path: |
             out/results.tsv
+            guest-out
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # qemu-tool's own tests of the storage fleet as it ships: NVMe-oF, NFS over
+  # RDMA and the object store, between the two guests. Nothing of MFlashKV's
+  # runs; it says whether the fleet the other jobs stand on works on this
+  # runner.
+  fleet:
+    name: fleet (qemu-tool's tests)
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Require KVM
+        run: |
+          set -euo pipefail
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::/dev/kvm is not usable on this runner; the guests cannot boot without it"
+            exit 1
+          fi
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Boot the storage fleet
+        timeout-minutes: 45
+        uses: sbates130272/qemu-tool-action@4c7e1526645350846c299197082643eba4cde2a7 # v2.4.0
+        with:
+          flavor: storage
+          qemu-tool-ref: ${{ env.QEMU_MINIMAL_REF }}
+          stack-name: mflashkv
+          gpu: optional
+          wait-for: rdma
+          wait-timeout: 900
+
+      - name: Run qemu-tool's tests of it
+        id: test
+        timeout-minutes: 40
+        uses: sbates130272/qemu-tool-action@4c7e1526645350846c299197082643eba4cde2a7 # v2.4.0
+        with:
+          operation: test
+          stack-name: mflashkv
+
+      - name: Upload the report
+        if: ${{ always() && steps.test.outputs.report-dir != '' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fleet-report
+          path: |
+            ${{ steps.test.outputs.report-dir }}
+            ${{ steps.test.outputs.artifacts-dir }}
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # GPU kernels on the client guest's emulated gfx1250 drive that guest's QEMU
+  # NVMe directly: write a block, read it back, run a short benchmark. Needs
+  # the device servers named by QEMU_IMAGE, ROCJITSU_IMAGE and ERNIC_IMAGE.
+  gpu-nvme:
+    name: gpu-nvme (${{ matrix.slug }})
+    needs: refs
+    if: ${{ needs.refs.outputs.gpu == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.refs.outputs.matrix) }}
+    steps:
+      - name: Check out the CI
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: ci
+          persist-credentials: false
+
+      - name: Check out ${{ matrix.repository }} ${{ matrix.ref }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Does the branch have what the test runs?
+        id: gate
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ -f src/examples/hip/direct_write.cc ] && [ -f src/target/transport_none.h ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            reason="the tree has no direct NVMe examples or no TRANSPORT=none target"
+            printf 'gpu nvme\tskip\t%s\n' "$reason" > out/results.tsv
+            echo "::notice title=GPU NVMe test skipped::$REF: $reason"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require KVM
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        run: |
+          set -euo pipefail
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::/dev/kvm is not usable on this runner; the guests cannot boot without it"
+            exit 1
+          fi
+
+      - name: Free disk space
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Boot the fleet and drive the client's NVMe from its GPU
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        id: fleet
+        timeout-minutes: 100
+        uses: sbates130272/qemu-tool-action@4c7e1526645350846c299197082643eba4cde2a7 # v2.4.0
+        with:
+          flavor: storage
+          qemu-tool-ref: ${{ env.QEMU_MINIMAL_REF }}
+          stack-name: mflashkv
+          # The client's NVMe is left a plain QEMU device: a GPU reaches its
+          # registers through x-peer-mmio, not through a mapping of GPU memory.
+          fleet: |
+            qemu-ref: ${{ needs.refs.outputs.qemu-image }}
+            rocjitsu-ref: ${{ needs.refs.outputs.rocjitsu-image }}
+            ernic-ref: ${{ needs.refs.outputs.ernic-image }}
+            vm-nvme-vram: false
+            vm-qemu-args: -global vfio-user-pci.x-peer-mmio=on
+          gpu: required
+          wait-for: rdma
+          wait-timeout: 900
+          run-on: client
+          env: |
+            ROCM_XIO_REF=${{ env.ROCM_XIO_REF }}
+          copy: |
+            ci/.ci:ci
+            src:src
+          run: |
+            mkdir -p "$HOME/out/logs"
+            export CI_WORK=$HOME/ci-work CI_RESULTS=$HOME/out/results.tsv
+            rc=0
+            bash "$HOME/ci/guest-gpu.sh" nvme "$HOME/src" || rc=$?
+            cp "$CI_WORK"/*.log "$HOME/out/logs/" 2> /dev/null || true
+            exit "$rc"
+          fetch: |
+            out:${{ github.workspace }}/guest-out
+
+      - name: Look for vfio-user collisions
+        if: ${{ always() && steps.fleet.outcome != 'skipped' }}
+        run: bash ci/.ci/collisions.sh out/collisions.tsv
+
+      - name: Summarise
+        if: ${{ always() }}
+        env:
+          REF: ${{ matrix.ref }}
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          find guest-out -name results.tsv 2>/dev/null | sort | xargs -r cat >> out/results.tsv
+          cat out/collisions.tsv >> out/results.tsv 2>/dev/null || true
+          bash ci/.ci/summary.sh "GPU NVMe test of $REF at $SHA" out/results.tsv >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpu-nvme-${{ matrix.slug }}
+          path: |
+            out
+            guest-out
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # A GPU kernel on the client writes a block over RDMA to the SSD target on
+  # the server, another reads it back. Each guest is set up by guest-gpu.sh,
+  # and rdma-test.sh on the runner carries the endpoints between them.
+  gpu-rdma:
+    name: gpu-rdma (${{ matrix.slug }})
+    needs: refs
+    if: ${{ needs.refs.outputs.gpu == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.refs.outputs.matrix) }}
+    steps:
+      - name: Check out the CI
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: ci
+          persist-credentials: false
+
+      - name: Check out ${{ matrix.repository }} ${{ matrix.ref }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          path: src
+          persist-credentials: false
+
+      - name: Does the branch have what the test runs?
+        id: gate
+        env:
+          REF: ${{ matrix.ref }}
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          if [ -f src/examples/hip/write.cc ] && grep -qs 'module_param_array(vendors' src/target/mflashkv_target.c; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            reason="the tree has no HIP examples, or its target cannot take over QEMU's NVMe"
+            printf 'gpu rdma\tskip\t%s\n' "$reason" > out/results.tsv
+            echo "::notice title=GPU RDMA test skipped::$REF: $reason"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Require KVM
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        run: |
+          set -euo pipefail
+          if [ ! -c /dev/kvm ]; then
+            echo "::error::/dev/kvm is not usable on this runner; the guests cannot boot without it"
+            exit 1
+          fi
+
+      - name: Free disk space
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        run: |
+          set -euo pipefail
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Boot the fleet and set up both guests
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        id: fleet
+        timeout-minutes: 100
+        uses: sbates130272/qemu-tool-action@4c7e1526645350846c299197082643eba4cde2a7 # v2.4.0
+        with:
+          flavor: storage
+          qemu-tool-ref: ${{ env.QEMU_MINIMAL_REF }}
+          stack-name: mflashkv
+          # The client's NVMe is left a plain QEMU device: a GPU reaches its
+          # registers through x-peer-mmio, not through a mapping of GPU memory.
+          fleet: |
+            qemu-ref: ${{ needs.refs.outputs.qemu-image }}
+            rocjitsu-ref: ${{ needs.refs.outputs.rocjitsu-image }}
+            ernic-ref: ${{ needs.refs.outputs.ernic-image }}
+            vm-nvme-vram: false
+            vm-qemu-args: -global vfio-user-pci.x-peer-mmio=on
+          gpu: required
+          wait-for: rdma
+          wait-timeout: 900
+          run-on: all
+          env: |
+            ROCM_XIO_REF=${{ env.ROCM_XIO_REF }}
+          copy: |
+            ci/.ci:ci
+            src:src
+          run: |
+            mkdir -p "$HOME/out/logs"
+            export CI_WORK=$HOME/ci-work CI_RESULTS=$HOME/out/results.tsv
+            rc=0
+            bash "$HOME/ci/guest-gpu.sh" "rdma-$QT_VM_ROLE" "$HOME/src" || rc=$?
+            cp "$CI_WORK"/*.log "$HOME/out/logs/" 2> /dev/null || true
+            exit "$rc"
+          fetch: |
+            out:${{ github.workspace }}/guest-out
+
+      - name: Write and read a block over RDMA
+        if: ${{ steps.gate.outputs.run == 'true' }}
+        env:
+          MANIFEST: ${{ steps.fleet.outputs.vm-manifest }}
+          CI_WORK: ${{ github.workspace }}/out/rdma
+          CI_RESULTS: ${{ github.workspace }}/out/rdma.tsv
+        run: |
+          set -euo pipefail
+          client=$(jq -r '[.[] | select(.role == "client")][0].name' <<< "$MANIFEST")
+          server=$(jq -r '[.[] | select(.role == "server")][0].name' <<< "$MANIFEST")
+          bash ci/.ci/rdma-test.sh "$QEMU_TOOL_SSH_CONFIG" "$client" "$server"
+
+      - name: Look for vfio-user collisions
+        if: ${{ always() && steps.fleet.outcome != 'skipped' }}
+        run: bash ci/.ci/collisions.sh out/collisions.tsv
+
+      - name: Summarise
+        if: ${{ always() }}
+        env:
+          REF: ${{ matrix.ref }}
+          SHA: ${{ matrix.sha }}
+        run: |
+          set -euo pipefail
+          find guest-out -name results.tsv 2>/dev/null | sort | xargs -r cat >> out/results.tsv
+          cat out/rdma.tsv out/collisions.tsv >> out/results.tsv 2>/dev/null || true
+          bash ci/.ci/summary.sh "GPU RDMA test of $REF at $SHA" out/results.tsv >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: gpu-rdma-${{ matrix.slug }}
+          path: |
+            out
             guest-out
           if-no-files-found: ignore
           retention-days: 7
