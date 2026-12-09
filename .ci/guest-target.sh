@@ -13,6 +13,7 @@ set -uo pipefail
 src=$(realpath "${1:?usage: guest-target.sh SOURCE_DIR}")
 work=${CI_WORK:-$PWD/ci-work}
 results=${CI_RESULTS:-$PWD/results.tsv}
+# shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 krel=$(uname -r)
@@ -96,9 +97,9 @@ none_run() {
         sudo rmmod mflashkv_target
 }
 handed_back() {
-    local after i
+    local after
     echo "$bdf" | sudo tee /sys/bus/pci/drivers/nvme/bind > /dev/null
-    for i in $(seq 20); do
+    for _ in $(seq 20); do
         [ -b "$disk" ] && break
         sleep 0.5
     done

@@ -24,6 +24,7 @@ src=$(realpath "${2:?usage: guest-gpu.sh MODE SOURCE_DIR}")
 here=$(dirname "$(realpath "$0")")
 work=${CI_WORK:-$PWD/ci-work}
 results=${CI_RESULTS:-$PWD/results.tsv}
+# shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$here/lib.sh"
 
 # The emulated GPU is gfx1250 at an early stepping. Code built for
@@ -112,10 +113,9 @@ pick_ssd() {
     record "ssd" pass "$bdf serial $serial, PCI command $(sudo setpci -s "$bdf" COMMAND 2>/dev/null || echo unknown)"
 }
 restore() {
-    local i
     # The module stays in use for a moment after the last example has gone.
     sudo "$work/target-none/target/target_ctl" stop 0 > /dev/null 2>&1
-    for i in 1 2 3 4 5 6 7 8 9 10; do
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
         sudo rmmod mflashkv_target 2>/dev/null && break
         lsmod | grep -q '^mflashkv_target' || break
         sleep 1
@@ -145,9 +145,8 @@ nvme_bench() {
     [ "$rc" = 0 ] && [ "$(grep -c 'fault 0' "$log")" = "$links" ]
 }
 handed_back() {
-    local i
     restore
-    for i in $(seq 20); do
+    for _ in $(seq 20); do
         [ -d "/sys/bus/pci/devices/$bdf/nvme" ] && return 0
         sleep 0.5
     done

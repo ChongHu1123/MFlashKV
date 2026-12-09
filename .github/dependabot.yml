@@ -1,0 +1,14 @@
+# Keeps the actions the workflows pin by commit up to date. Dependabot reads
+# this file from the default branch; the pull requests go to main-ci.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: main-ci
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ['*']

@@ -130,6 +130,115 @@ jobs:
             echo "::notice title=GPU jobs skipped::QEMU_IMAGE, ROCJITSU_IMAGE or ERNIC_IMAGE is still a placeholder"
           fi
 
+  # The CI's own files: the scripts in .ci/ and the workflows.
+  lint-ci:
+    name: lint (the CI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ github.event_name != 'schedule' || vars.CI_NIGHTLY_ENABLED == 'true' }}
+    env:
+      ACTIONLINT_VERSION: 1.7.12
+      ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+    steps:
+      - name: Check out the CI
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Install the linters
+        run: |
+          set -euo pipefail
+          pipx install codespell==2.4.3
+          pipx install yamllint==1.38.0
+          file=actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$file" \
+            "https://github.com/rhysd/actionlint/releases/download/v$ACTIONLINT_VERSION/$file"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/bin" actionlint
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Lint
+        env:
+          CI_WORK: ${{ github.workspace }}/out/work
+          CI_RESULTS: ${{ github.workspace }}/out/results.tsv
+        run: |
+          mkdir -p out
+          bash .ci/lint-ci.sh .
+
+      - name: Summarise
+        if: ${{ always() }}
+        run: bash .ci/summary.sh "Lint of the CI" out/results.tsv >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lint-ci
+          path: out
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # What each branch adds to upstream's main: spelling, whitespace, commit
+  # messages and, as a warning only, clang-format.
+  lint:
+    name: lint (${{ matrix.slug }})
+    needs: refs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.refs.outputs.matrix) }}
+    steps:
+      - name: Check out the CI
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          path: ci
+          persist-credentials: false
+
+      # All of the history: the lint is of the commits since upstream's main.
+      - name: Check out ${{ matrix.repository }} ${{ matrix.ref }}
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ matrix.repository }}
+          ref: ${{ matrix.sha }}
+          path: src
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the linters
+        run: |
+          set -euo pipefail
+          pipx install codespell==2.4.3
+          command -v git-clang-format > /dev/null || {
+            sudo apt-get update -q
+            sudo apt-get install -y -q --no-install-recommends clang-format
+          }
+
+      - name: Lint
+        env:
+          CI_WORK: ${{ github.workspace }}/out/work
+          CI_RESULTS: ${{ github.workspace }}/out/results.tsv
+        run: |
+          mkdir -p out
+          bash ci/.ci/lint.sh src "$UPSTREAM"
+
+      - name: Summarise
+        if: ${{ always() }}
+        env:
+          REF: ${{ matrix.ref }}
+          SHA: ${{ matrix.sha }}
+        run: bash ci/.ci/summary.sh "Lint of $REF at $SHA" out/results.tsv >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lint-${{ matrix.slug }}
+          path: out
+          if-no-files-found: ignore
+          retention-days: 7
+
   # The SSD target against Ubuntu's kernel headers and, where the branch has
   # it, the HIP backend against rocm-xio. No GPU and no NIC.
   build:
@@ -299,11 +408,15 @@ jobs:
   # qemu-tool's own tests of the storage fleet as it ships: NVMe-oF, NFS over
   # RDMA and the object store, between the two guests. Nothing of MFlashKV's
   # runs; it says whether the fleet the other jobs stand on works on this
-  # runner.
+  # runner. Its failure does not fail the run: the tests build ROCm/hipObject's
+  # develop at a commit qemu-minimal pins and refuse any other, so they go red
+  # whenever that branch moves, until QEMU_MINIMAL_REF names a release with
+  # the new pin.
   fleet:
     name: fleet (qemu-tool's tests)
     needs: refs
     runs-on: ubuntu-latest
+    continue-on-error: true
     timeout-minutes: 90
     steps:
       - name: Require KVM

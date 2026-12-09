@@ -1,4 +1,5 @@
 # shellcheck shell=bash
+# shellcheck disable=SC2034,SC2154
 # Sourced by the scripts in this directory. Each step's result is one line in
 # $results: step<TAB>pass|fail|skip<TAB>detail. The caller sets $work, where
 # the logs go, and $results before sourcing.

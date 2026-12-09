@@ -15,6 +15,7 @@ client=${2:?}
 server=${3:?}
 work=${CI_WORK:-$PWD/ci-work}
 results=${CI_RESULTS:-$PWD/results.tsv}
+# shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 block=710

@@ -12,16 +12,18 @@ is meant for upstream.
 ## What runs
 
 `.github/workflows/ci.yml` resolves `.github/ci-refs.txt` (upstream's `main` and this
-repository's `for-upstream/*` branches) to the commits they are at, and runs four jobs for each,
-plus one job that does not depend on the branch.
+repository's `for-upstream/*` branches) to the commits they are at, and runs five jobs for each,
+plus two jobs that do not depend on the branch.
 
 | Job | Where | What |
 | --- | --- | --- |
+| `lint` | Runner | `.ci/lint.sh`: what the branch adds to upstream's `main`, and nothing upstream already holds. codespell on the added lines and on the commit messages, `git diff --check`, a `Signed-off-by` on every commit, no subject over 72 characters. clang-format on the changed lines is reported as a warning, never a failure: upstream's own files do not follow its `.clang-format`. Upstream's `main` adds nothing to itself and records a skip |
 | `build` | `rocm/dev-ubuntu-24.04` 7.2.4 container | `.ci/build.sh`: the SSD target for `TRANSPORT=verbs` (in-tree RDMA headers) and `TRANSPORT=none` against Ubuntu 24.04's kernel headers; where the branch has `src/hip`, rocm-xio and the HIP library and examples for gfx942 and gfx950 |
 | `guest` | A guest of qemu-tool's `storage` fleet, booted by [qemu-tool-action](https://github.com/sbates130272/qemu-tool-action) | `.ci/guest-target.sh` on the fleet's server guest (Linux 7.2, an emulated RDMA NIC, 24 QEMU NVMe controllers): build the target for that kernel, take over one controller, export a queue endpoint on the NIC, stop, unload, and check that the native driver gets the controller back with its data unchanged |
 | `gpu-nvme` | The client guest of that fleet, with the device servers of [GPU jobs](#gpu-jobs) | `.ci/guest-gpu.sh nvme`: build rocm-xio and the HIP backend for the guest's emulated gfx1250, give the `TRANSPORT=none` target the guest's QEMU NVMe, and have GPU kernels write a block, read it back and run a short read benchmark on one link; then check that the native driver gets the controller back |
 | `gpu-rdma` | Both guests of that fleet, same device servers | `.ci/guest-gpu.sh rdma-client` and `rdma-server` set the guests up, then `.ci/rdma-test.sh` on the runner: a GPU kernel on the client writes a block over RDMA to the `TRANSPORT=verbs` target on the server, another reads it back, and the two are compared |
-| `fleet` | The `storage` fleet as qemu-tool ships it, once per run | qemu-tool's own tests of the fleet (`operation: test`): NVMe-oF, NFS over RDMA and the object store. Nothing of MFlashKV's; it says whether the fleet the other jobs stand on works on the runner |
+| `lint-ci` | Runner, once per run | `.ci/lint-ci.sh`: the CI itself. `bash -n` and shellcheck on `.ci/*.sh`, actionlint (which also shellchecks each step's script) and yamllint on `.github/`, codespell on both, and that git can read each of `.ci/patches/` |
+| `fleet` | The `storage` fleet as qemu-tool ships it, once per run | qemu-tool's own tests of the fleet (`operation: test`): NVMe-oF, NFS over RDMA and the object store. Nothing of MFlashKV's; it says whether the fleet the other jobs stand on works on the runner. Advisory: it does not fail the run, because those tests refuse to build ROCm/hipObject's `develop` at any commit but the one qemu-minimal pins, and so fail whenever that branch moves |
 
 Each job writes a table of its steps to the run's summary and uploads its logs.
 
@@ -97,5 +99,7 @@ workflow file.
 ## Pins
 
 `ROCM_XIO_REF`, `QEMU_MINIMAL_REF`, `QEMU_IMAGE`, `ROCJITSU_IMAGE` and `ERNIC_IMAGE` in the
-workflow, the container digest, and the actions by commit. The fleet's other images are the ones
+workflow, the container digest, the linters by version (actionlint also by checksum), and the
+actions by commit. `.github/dependabot.yml` proposes updates of the actions, weekly, as pull
+requests into `main-ci`; Dependabot reads that file from the default branch only. The fleet's other images are the ones
 qemu-tool's `storage` flavor pins.

@@ -16,6 +16,7 @@ work=${CI_WORK:-$PWD/ci-work}
 results=${CI_RESULTS:-$PWD/results.tsv}
 xio_ref=${ROCM_XIO_REF:?ROCM_XIO_REF is not set}
 archs=${HIP_ARCHS:-gfx942 gfx950}
+# shellcheck source-path=SCRIPTDIR source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
 packages() {
