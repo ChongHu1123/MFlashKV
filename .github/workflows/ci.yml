@@ -281,7 +281,8 @@ jobs:
           SHA: ${{ matrix.sha }}
         run: |
           set -euo pipefail
-          fetched=$(find guest-out -name results.tsv 2>/dev/null | head -n 1)
+          mkdir -p guest-out
+          fetched=$(find guest-out -name results.tsv | head -n 1)
           bash ci/.ci/summary.sh "Guest test of $REF at $SHA" "${fetched:-out/results.tsv}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the logs
@@ -455,7 +456,8 @@ jobs:
           SHA: ${{ matrix.sha }}
         run: |
           set -euo pipefail
-          find guest-out -name results.tsv 2>/dev/null | sort | xargs -r cat >> out/results.tsv
+          mkdir -p guest-out
+          find guest-out -name results.tsv | sort | xargs -r cat >> out/results.tsv
           cat out/collisions.tsv >> out/results.tsv 2>/dev/null || true
           bash ci/.ci/summary.sh "GPU NVMe test of $REF at $SHA" out/results.tsv >> "$GITHUB_STEP_SUMMARY"
 
@@ -588,7 +590,8 @@ jobs:
           SHA: ${{ matrix.sha }}
         run: |
           set -euo pipefail
-          find guest-out -name results.tsv 2>/dev/null | sort | xargs -r cat >> out/results.tsv
+          mkdir -p guest-out
+          find guest-out -name results.tsv | sort | xargs -r cat >> out/results.tsv
           cat out/rdma.tsv out/collisions.tsv >> out/results.tsv 2>/dev/null || true
           bash ci/.ci/summary.sh "GPU RDMA test of $REF at $SHA" out/results.tsv >> "$GITHUB_STEP_SUMMARY"
 
