@@ -9,6 +9,8 @@ namespace io = mflashkv::hip::direct;
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <exception>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -185,7 +187,9 @@ struct Sweep {
         (void)hipStreamSynchronize(time.stream);
         if (context && io::close_context(&context) != 0) {
             std::fputs("close_context failed\n", stderr);
-            std::exit(3);
+            if (std::uncaught_exceptions() == 0)
+                std::exit(3);
+            return;
         }
         if (allocation) (void)hipFree(allocation);
         if (requests) (void)hipFree(requests);

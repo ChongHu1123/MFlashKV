@@ -92,7 +92,9 @@ On the SSD host, use the existing target workflow to provision QID 1 at depth
 explicit, available QID. See the [native-driver setup](../../README.md#hip-with-a-local-ssd).
 For local target direct mode, use
 `/dev/mflashkv_target`. The benchmark submits reads. Set `FIRST` to the verified
-start block and adjust queue ID, depth and NSID to the reserved geometry:
+start block and adjust queue ID, depth and NSID to the reserved geometry.
+A successful direct run releases the local QID, so the second mode can take
+the same QID again.
 
 ```sh
 mkdir "$work/direct-eager" "$work/direct-prequeued"
