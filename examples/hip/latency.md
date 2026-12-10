@@ -76,7 +76,8 @@ cmp "$work/fixture.bin" "$work/readback.bin"
 ```
 
 The default plan uses two seeds, six batch sizes (1, 8, 32, 64, 150, 256),
-30 warmups and 200 formal repetitions per seed and size. Negative repetitions
+30 warmups and 200 formal repetitions per seed and size. Both modes initialize
+the GPU launch path with an untimed empty batch before replay. Negative repetitions
 are warmups. This default repeatedly reads a 1 MiB window, so SSD cache
 behavior can affect the result. To measure 512 unique pages in a batch, prepare and verify a
 larger region and pass matching values of `--source-pages` and `--pages`.

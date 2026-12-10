@@ -252,6 +252,15 @@ struct Sweep {
         check(hipMalloc(&descriptor, sizeof(*descriptor)));
         const IoBatch batch{link.device, {requests, count, static_cast<uint32_t>(capacity)}, status};
         check(hipMemcpy(descriptor, &batch, sizeof(batch), hipMemcpyHostToDevice));
+        // Warm the launch path outside the replay. An empty batch submits no NVMe commands.
+        check(hipMemsetAsync(count, 0, sizeof(*count), time.stream));
+        time.delay(1);
+        check(hipEventRecord(time.start, time.stream));
+        check(io::submit_batches(descriptor, 1, time.stream, Operation::Read), "warm up submit");
+        check(hipEventRecord(time.issued, time.stream));
+        check(io::finish_batches(descriptor, 1, time.stream), "warm up finish");
+        check(hipEventRecord(time.done, time.stream));
+        check(hipStreamSynchronize(time.stream));
     }
 
     void sample(std::ostream& csv, const Batch& batch, bool prequeued, unsigned credits) {
