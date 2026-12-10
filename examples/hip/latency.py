@@ -26,7 +26,7 @@ def generate(args):
     with args.output.open("x", encoding="ascii", newline="\n") as out:
         for seed in args.seeds:
             rng = random.Random(seed)
-            # Preserve the RNG sequence of the original Banff paired sweep.
+            # Preserve the RNG sequence of the original paired sweep.
             order = list(range(12))
             for rep in range(-args.warmup, args.samples):
                 rng.shuffle(sizes)
@@ -136,7 +136,9 @@ def inventory(args):
     if args.xio:
         record_command("git", "-C", str(args.xio), "rev-parse", "HEAD")
         record_command("git", "-C", str(args.xio), "status", "--short")
-    record_command("git", "-C", str(Path(__file__).resolve().parent), "rev-parse", "HEAD")
+    repo = str(Path(__file__).resolve().parent)
+    record_command("git", "-C", repo, "rev-parse", "HEAD")
+    record_command("git", "-C", repo, "status", "--short")
 
 
 def main():

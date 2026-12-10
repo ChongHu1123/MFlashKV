@@ -100,7 +100,7 @@ for timing in eager prequeued; do
   (
     cd "$work/direct-$timing" &&
     "$BIN/direct_latency_bench" 0 /dev/mflashkv_target 1 256 1 "$FIRST" \
-      "$work/fixture.bin" "$work/plans.txt" "$timing" > run.log &&
+      "$work/fixture.bin" "$work/plans.txt" "$timing" > run.log 2> >(tee run.err >&2) &&
     python3 "$UTIL" summarize "$work/plans.txt" samples.csv > summary.csv
   ) || exit
 done
@@ -111,7 +111,7 @@ initiator READ credits (8 below). In a private run directory on the initiator:
 
 ```sh
 "$BIN/rdma_latency_bench" 0 "$INITIATOR_HCA" 1 256 1 "$FIRST" \
-  "$work/fixture.bin" "$work/plans.txt" prequeued "$TARGET_ENDPOINT" 8 > run.log
+  "$work/fixture.bin" "$work/plans.txt" prequeued "$TARGET_ENDPOINT" 8 > run.log 2> >(tee run.err >&2)
 ```
 
 While the initiator waits, transfer its `peer.bin` to the SSD host, run
