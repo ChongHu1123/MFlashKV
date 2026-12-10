@@ -103,6 +103,8 @@ The [read](examples/hip/read.cc) and [write](examples/hip/write.cc) examples eac
 
 4. Exchange `$RUN_DIRECTORY/peer.bin` and connect the target as in step 4 of the CUDA example, then press Enter on the initiator.
 
+For paired random 4 KiB read latency on HIP, see the [benchmark runbook](examples/hip/latency.md).
+
 ### HIP with a local SSD
 
 The [direct_read](examples/hip/direct_read.cc) and [direct_write](examples/hip/direct_write.cc) examples reach an SSD in the initiator's own host. rocm-xio's kernel module adds an NVMe I/O queue pair for the GPU beside the native `nvme` driver, which stays bound, so there is no `mflashkv_target.ko`, no endpoint exchange and no NIC. **A write overwrites the selected block** exactly as described [above](#ssd-access-while-the-target-module-is-active), and here a filesystem on the SSD can be mounted while a block is overwritten underneath it. Write only to an SSD whose contents you can lose.

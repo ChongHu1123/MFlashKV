@@ -26,7 +26,7 @@ override CPPFLAGS += -I$(ROOT)/include $(XIO_INCLUDES) $(XIO_DEFS) -DMFLASHKV_IO
 HIPFLAGS := -x hip -std=c++17 -O2 -Wall -Wextra -fPIC -fgpu-rdc $(addprefix --offload-arch=,$(ARCH)) -MMD -MP
 OBJECTS := $(addprefix $(BUILD)/,host.o batch_kernels.o direct_host.o direct_kernels.o)
 
-EXAMPLES := $(addprefix $(BUILD)/,read write direct_read direct_write direct_bench)
+EXAMPLES := $(addprefix $(BUILD)/,read write direct_read direct_write direct_bench direct_latency_bench rdma_latency_bench)
 
 .PHONY: all
 all: $(BUILD)/libmflashkv_hip.a $(EXAMPLES)
@@ -42,6 +42,9 @@ $(BUILD)/%.o: $(ROOT)/examples/hip/%.cc Makefile | $(BUILD)
 $(BUILD)/libmflashkv_hip.a: $(OBJECTS)
 	$(RM) $@
 	$(AR) rcs $@ $^
+
+$(BUILD)/direct_latency_bench.o $(BUILD)/rdma_latency_bench.o: $(ROOT)/examples/hip/latency_bench.hip Makefile | $(BUILD)
+	$(HIPCC) $(CPPFLAGS) $(HIPFLAGS) $(if $(filter $(BUILD)/rdma_latency_bench.o,$@),-DLATENCY_RDMA) -c $< -o $@
 
 $(EXAMPLES): $(BUILD)/%: $(BUILD)/%.o $(BUILD)/libmflashkv_hip.a
 	$(HIPCC) --hip-link -fgpu-rdc $(addprefix --offload-arch=,$(ARCH)) $(LDFLAGS) $^ $(XIO_LIB) $(XIO_LIBS) $(LDLIBS) -o $@
