@@ -80,6 +80,8 @@ The default plan uses two seeds, six batch sizes (1, 8, 32, 64, 150, 256),
 are warmups. This default repeatedly reads a 1 MiB window, so SSD cache
 behavior can affect the result. To measure 512 unique pages in a batch, prepare and verify a
 larger region and pass matching values of `--source-pages` and `--pages`.
+Archive the exact plan with the samples. The historical generator carries the
+batch-size order between seeds, so the complete seed list and its order matter.
 At queue depth 256, 255 reads fit in the first wave and a batch of 256
 requires a second wave. Include 255 and 256 to diagnose that boundary.
 
@@ -87,7 +89,8 @@ requires a second wave. Include 255 and 256 to diagnose that boundary.
 
 On the SSD host, use the existing target workflow to provision QID 1 at depth
 256. For native-driver direct mode, use the rocm-xio device setup and an
-explicit, available QID. For local target direct mode, use
+explicit, available QID. See the [native-driver setup](../../README.md#hip-with-a-local-ssd).
+For local target direct mode, use
 `/dev/mflashkv_target`. The benchmark submits reads. Set `FIRST` to the verified
 start block and adjust queue ID, depth and NSID to the reserved geometry:
 
@@ -135,7 +138,7 @@ counters for the RDMA arm.
 | `gpu_issue_us` | Same start event to the event after the first issue kernel. |
 | `cpu_ready_us` | Host monotonic clock from building request descriptors through stream synchronization. Includes descriptor upload and CPU submission. Reported in eager mode. |
 | `eager` | Replays the original host enqueue sequence. A host enqueue gap can contribute to the HIP event interval. |
-| `prequeued` | An untimed device delay precedes the start event. After enqueueing the whole timed interval the host checks that the gate event is still pending. A missed gate fails the run. The delay may change GPU power or scheduling state. |
+| `prequeued` | An untimed device delay precedes the start event. After enqueueing the whole timed interval the host checks that the gate event is still pending. A missed gate fails the run. The delay may change GPU power, scheduling and SSD idle state. |
 
 HIP events return milliseconds, multiplied by 1,000 for the CSV. The
 standalone clock check reports HIP event time, device wall-clock ticks
