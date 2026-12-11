@@ -14,7 +14,11 @@ and the MFlashKV HIP transport snapshots
 [c273b93](https://github.com/sbates130272/MFlashKV/commit/c273b939d5b79d62d0210ffc3f998cbd43ca2c17)
 and
 [01dc090](https://github.com/sbates130272/MFlashKV/commit/01dc09053c2871dd978ed0c5c57ec7aa2c39896e).
-The RDMA implementation is the same in both snapshots.
+The RDMA implementation is the same in both snapshots. For new builds, use
+the revision in [rocm-xio.rev](rocm-xio.rev). It includes the
+[fine-grained device SQ/CQ allocation](https://github.com/ROCm/rocm-xio/pull/233)
+used by the XIO local NVMe path. Record the XIO revision with each result so
+the historical and updated builds can be reproduced.
 
 From the MFlashKV root, using a dedicated rocm-xio checkout at the pinned
 revision and with its build prerequisites installed:
@@ -22,6 +26,8 @@ revision and with its build prerequisites installed:
 ```sh
 export PATH=/opt/rocm/bin:$PATH
 export XIO=/path/to/rocm-xio
+git -C "$XIO" fetch https://github.com/ROCm/rocm-xio.git "$(cat examples/hip/rocm-xio.rev)"
+git -C "$XIO" switch --detach FETCH_HEAD
 bash "$XIO/scripts/build/fetch-nvme-headers.sh" "$XIO/src/include/external/nvme"
 cmake -S "$XIO" -B "$XIO/build" -DCMAKE_BUILD_TYPE=Release \
   -DOFFLOAD_ARCH=gfx942 -DBUILD_TESTING=OFF -DBUILD_CLIENTS=OFF \
