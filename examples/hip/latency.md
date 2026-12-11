@@ -155,3 +155,33 @@ transport and payload transfer. SSD service time and attention consumer wait
 require dedicated measurements. Verification and copy-back are outside both
 timed intervals. The summary requires a sample for every plan row, excludes
 warmups and reports linear-interpolation P50/P99.
+
+## Comparing benchmark runs
+
+Choose the timer for the question being measured.
+
+| Comparison | Timing and workload |
+| --- | --- |
+| GPU enqueue timing | Run `eager` and `prequeued` with the same plan. Compare `gpu_batch_us` and `gpu_issue_us`. The `prequeued` mode adds a 4 ms delay before the start event. This can change GPU state and the idle time seen by the SSD and NIC. For an enqueue-only comparison, use a common batch cadence, log the realized gap between batches, and repeat with the mode order reversed. |
+| Host submit-to-ready latency | Time with `steady_clock` from completion of descriptor upload, immediately before submit, through HIP stream synchronization. Submit and finish back to back with the GPU timing markers omitted. Use the same LBA range and destination layout for a paired comparison. `cpu_ready_us` starts earlier, at descriptor construction. |
+| Upstream direct throughput | Use [direct_bench](direct_bench.cc) on an assigned test configuration to reproduce [PR #9](https://github.com/MiniMax-AI/MFlashKV/pull/9). It times host submit-to-ready and reports IOPS and round latency. It samples its exported block range and writes reads into consecutive GPU slots. Record the queue owner, QID, depth, links, SSD load and GPU-to-SSD PCIe path. |
+| Sustained throughput | Use a separate time-based run, and report duration, in-flight batches per stream, IOPS and bandwidth. Community reports include both host and GPU batch percentiles and use a separate timed throughput run. [RoCE example](https://github.com/MiniMax-AI/MFlashKV/pull/11#issuecomment-7574033056) · [Local NVMe example](https://github.com/MiniMax-AI/MFlashKV/pull/21#issuecomment-7580980251) |
+
+For new latency comparisons, warm the launch path and run all planned warmup
+batches before formal sampling. Use the same warmup and measurement counts in
+both arms. Retain the warmups and compare the first and last halves of each
+seed's measured samples for drift. Use the archived row order when reproducing
+a historical run. For a new comparison, create a shared warmup-first plan:
+
+```sh
+awk '$2 < 0' "$work/plans.txt" > "$work/plans-warmup-first.txt"
+awk '$2 >= 0' "$work/plans.txt" >> "$work/plans-warmup-first.txt"
+sha256sum "$work/plans-warmup-first.txt"
+```
+
+Use that plan for both benchmark arms and for the summary.
+
+Report the percentile method alongside results. The replay summarizer uses
+linear interpolation. For a `direct_bench` comparison, also compute percentiles
+from sorted formal samples at zero-based index `floor(q * (N - 1))`. Keep both
+the CPU and GPU batch timings when collecting a community comparison.
