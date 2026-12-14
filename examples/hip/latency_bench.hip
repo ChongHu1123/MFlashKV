@@ -263,7 +263,9 @@ struct Sweep {
         check(hipStreamSynchronize(time.stream));
     }
 
-    void sample(std::ostream& csv, const Batch& batch, bool prequeued, unsigned credits) {
+    void sample(std::ostream& csv, const Batch& batch, const std::string& mode, unsigned credits) {
+        const bool prequeued = mode == "prequeued";
+        const bool submit_only = mode == "submit";
         const unsigned pages = batch.source.size();
         const auto slots = 2 * pages + 2;
         const auto bytes = slots * kBlockBytes;
@@ -287,11 +289,19 @@ struct Sweep {
             time.delay(4);
             check(hipEventRecord(time.gate, time.stream));
         }
-        check(hipEventRecord(time.start, time.stream));
+        // The host submit-to-ready interval excludes the async uploads and
+        // has no HIP event between the two launches.
+        if (submit_only)
+            check(hipStreamSynchronize(time.stream));
+        else
+            check(hipEventRecord(time.start, time.stream));
+        const auto submit_start = submit_only ? Clock::now() : cpu_start;
         check(io::submit_batches(descriptor, 1, time.stream, Operation::Read), "submit");
-        check(hipEventRecord(time.issued, time.stream));
+        if (!submit_only)
+            check(hipEventRecord(time.issued, time.stream));
         check(io::finish_batches(descriptor, 1, time.stream), "finish");
-        check(hipEventRecord(time.done, time.stream));
+        if (!submit_only)
+            check(hipEventRecord(time.done, time.stream));
         bool gate_held = false;
         if (prequeued) {
             const auto result = hipEventQuery(time.gate);
@@ -300,10 +310,10 @@ struct Sweep {
                 check(result);
         }
         check(hipStreamSynchronize(time.stream));
-        const double wall = host_us(cpu_start);
+        const double wall = host_us(submit_start);
 
-        const double gpu = elapsed_us(time.start, time.done);
-        const double issue = elapsed_us(time.start, time.issued);
+        const double gpu = submit_only ? 0 : elapsed_us(time.start, time.done);
+        const double issue = submit_only ? 0 : elapsed_us(time.start, time.issued);
         check(hipMemcpy(statuses.data(), status, pages * sizeof(*status), hipMemcpyDeviceToHost));
         check(hipMemcpy(received.data(), destination, bytes, hipMemcpyDeviceToHost));
         unsigned page_errors = 0, status_errors = 0;
@@ -332,14 +342,20 @@ struct Sweep {
         polls = stats.cq_polls - previous.cq_polls;
 #endif
         previous = stats;
-        csv << batch.seed << ',' << batch.rep << ',' << pages << ',' << gpu << ',' << issue << ',';
-        if (!prequeued)
+        csv << batch.seed << ',' << batch.rep << ',' << pages << ',';
+        if (submit_only)
+            csv << ",,";
+        else
+            csv << gpu << ',' << issue << ',';
+        if (mode == "eager")
             csv << wall;
         csv << ',' << submitted << ',' << waves << ',' << cq << ',' << polls << ',' << payload << ','
             << rdma << ',' << failures << ',' << page_errors << ',' << status_errors
-            << ',' << (prequeued ? "prequeued" : "eager") << ',';
+            << ',' << mode << ',';
         if (prequeued)
             csv << gate_held;
+        if (submit_only)
+            csv << ',' << wall;
         csv << '\n';
         require(!page_errors && !status_errors && !failures, "GPU bytes or NVMe status mismatch");
         require(submitted == pages && waves == (pages + depth - 2) / (depth - 1) &&
@@ -371,7 +387,7 @@ int main(int argc, char** argv) try {
     if (argc != base_args + (rdma ? 2 : 0)) {
         std::cerr << "usage: " << argv[0] << " --clock-check GPU\n"
                   << "       " << argv[0] << " GPU " << (rdma ? "HCA" : "CONTROLLER_OR_TARGET")
-                  << " QID QD NSID FIRST_4K_BLOCK FIXTURE PLAN eager|prequeued"
+                  << " QID QD NSID FIRST_4K_BLOCK FIXTURE PLAN eager|prequeued|submit"
                   << (rdma ? " TARGET_ENDPOINT RD_ATOMIC" : "") << '\n';
         return 2;
     }
@@ -383,7 +399,8 @@ int main(int argc, char** argv) try {
     const std::string mode = argv[9];
     const unsigned credits = rdma ? number(argv[11], 16) : 0;
     require(qid && nsid && depth >= 2 && (!rdma || credits), "invalid queue geometry or read credits");
-    require(mode == "eager" || mode == "prequeued", "expected eager or prequeued");
+    require(mode == "eager" || mode == "prequeued" || mode == "submit",
+            "expected eager, prequeued or submit");
     require(!std::ifstream("samples.csv") && !std::ifstream("samples.partial.csv"),
             "sample output exists, use a fresh run directory");
     require(!rdma || !std::ifstream("peer.bin"), "peer.bin exists, use a fresh run directory");
@@ -405,10 +422,12 @@ int main(int argc, char** argv) try {
         std::ofstream csv("samples.partial.csv");
         require(bool(csv), "cannot create samples.partial.csv");
         csv << "seed,rep,pages,gpu_batch_us,gpu_issue_us,cpu_ready_us,nvme_pages,sq_waves,cq_doorbells,cq_polls,"
-               "rdma_payload_reads,rdma_ops,link_failures,page_errors,status_errors,timing,gate_held\n"
-            << std::setprecision(9);
+               "rdma_payload_reads,rdma_ops,link_failures,page_errors,status_errors,timing,gate_held";
+        if (mode == "submit")
+            csv << ",cpu_submit_us";
+        csv << '\n' << std::setprecision(9);
         for (const auto& batch : plan)
-            sweep.sample(csv, batch, mode == "prequeued", credits);
+            sweep.sample(csv, batch, mode, credits);
         csv.close();
         require(bool(csv), "sample output failed");
     }

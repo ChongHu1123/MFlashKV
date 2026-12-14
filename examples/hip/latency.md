@@ -82,7 +82,7 @@ cmp "$work/fixture.bin" "$work/readback.bin"
 ```
 
 The default plan uses two seeds, six batch sizes (1, 8, 32, 64, 150, 256),
-30 warmups and 200 formal repetitions per seed and size. Both modes initialize
+30 warmups and 200 formal repetitions per seed and size. All modes initialize
 the GPU launch path with an untimed empty batch before replay. Negative repetitions
 are warmups. This default repeatedly reads a 1 MiB window, so SSD cache
 behavior can affect the result. To measure 512 unique pages in a batch, prepare and verify a
@@ -91,6 +91,103 @@ Archive the exact plan with the samples. The historical generator carries the
 batch-size order between seeds, so the complete seed list and its order matter.
 At queue depth 256, 255 reads fit in the first wave and a batch of 256
 requires a second wave. Include 255 and 256 to diagnose that boundary.
+
+## Paired 2 MiB and 64 MiB reads
+
+Use this profile to measure how SSD address distribution changes batch latency.
+It fixes the payload at 512 candidate pages (2 MiB). Both plans use the same
+64 MiB reference, source IDs, batch order, destination slots and cross-batch
+reuse. Only the source block offsets differ.
+
+```sh
+umask 077
+work=$(mktemp -d)
+python3 "$UTIL" paired "$work/pair"
+cd "$work/pair"
+sha256sum compact.txt spread.txt fixture.bin
+```
+
+The command creates a new directory and writes regular files only.
+Use the same Python version for regenerating a historical plan.
+`manifest.json` contains the hashes and the mapping in **4 KiB block units**.
+
+| Plan | Relative block for candidate i, 0 through 511 |
+| --- | --- |
+| `compact.txt` | i, within the first 2 MiB |
+| `spread.txt` | i + 512 × region[i], across 32 regions of 2 MiB each |
+
+The spread map assigns one page to each 128 KiB bin. Each group of 32 IDs
+uses a shuffled permutation of the 32 regions. The first and last pages
+anchor the full span. Each region receives 16 pages, and 16 addresses are
+shared by both plans. The default layout seed is 20261214. Use
+`--layout-seed` to repeat with another permutation. The two copies of each
+candidate have identical bytes, so preserve the plan as evidence of address
+selection. Payload validation alone cannot distinguish those two copies.
+
+The request generator resets the size order to 1, 64, 150 at each seed
+(3351 and 6789), shuffles the sizes each repetition, and moves all warmups
+to the front without reordering within either group. Each batch samples
+distinct IDs. The default 30 warmups and 300 measured repetitions per seed
+and size give 1,980 batches, including 600 measured batches per size and
+141,900 total page reads per plan. The older `plan` command retains its
+original seed ordering.
+
+### Verify the placement and run
+
+Use the preparation and readback procedure above for the **entire** 64 MiB
+fixture. Select a fully written, contiguous, exclusively allocated interval
+for each base. For a file-backed fixture, check the underlying namespace
+mapping and reject holes, unwritten extents and discontinuities. A file offset
+alone is insufficient. Verify the mapping again before replay. On a namespace
+with 512-byte sectors, divide an aligned starting LBA by 8 to get `FIRST`.
+Keep both layouts at the same base within each pair. Use only a provisioned
+target queue or a verified free native-driver queue.
+
+For a direct run, set `DEVICE`, `QID`, `FIRST` and a fresh run directory.
+Example in Bash, with `BIN` and `UTIL` set to absolute paths as above:
+
+```bash
+set -euo pipefail
+pair="$work/pair"
+arm=spread                      # compact for its companion run
+run="$work/site01-round01-$arm"
+mkdir "$run"
+cp "$pair/$arm.txt" "$run/plan.txt"
+(
+  cd "$run"
+  "$BIN/direct_latency_bench" 0 "$DEVICE" "$QID" 256 1 "$FIRST" \
+    "$pair/fixture.bin" plan.txt submit >run.log 2>run.err
+  python3 "$UTIL" summarize plan.txt samples.csv --floor >summary.csv
+)
+```
+
+Confirm process success, `PASS`, controller counters and queue release after
+each run. Keep the logs, input hashes, mapping, first block, QID and software
+revisions with the samples. Verify the region independently after the run
+and restore the original device state.
+
+For a multi-site comparison, choose eight non-overlapping, verified bases
+before timing. Run four rounds, reversing the order within every pair each
+round. Start half the sites with each arm and rotate the site order. Keep GPU,
+SSD, CPU affinity, queue owner, depth, runtime and warmup policy fixed. For a
+second backend, replay the same absolute block and slot sequences. Preserve
+per-site and per-round results, then pool the samples within **one** backend,
+layout and timing mode. For example, after collecting all spread runs:
+
+```bash
+python3 "$UTIL" summarize "$pair/spread.txt" \
+  "$work"/site*-round*-spread/samples.csv --floor >"$work/spread-summary.csv"
+```
+
+Each CSV must be complete, including warmups. Multiple input files require
+a matching `plan.txt` beside each CSV. Check that all expected sites and rounds
+are present (32 runs give 19,200 measured batches per size). The tool pools
+the measured samples before computing percentiles. Compare per-site changes
+alongside the pooled result. A change in namespace address distribution does
+not reveal the controller's internal flash placement.
+
+Run the CPU-only workload and summarizer tests from the repository root with
+`python3 examples/hip/test_latency.py`.
 
 ## Run each arm from a private directory
 
@@ -143,6 +240,7 @@ counters for the RDMA arm.
 
 | Field or mode | Timing interval |
 | --- | --- |
+| `submit` / `cpu_submit_us` | Synchronize uploads, then time host submit through finish and stream synchronization with a monotonic clock. No HIP events are inserted in this interval. GPU timing fields and `cpu_ready_us` are empty. |
 | `gpu_batch_us` | HIP event before issue to event after finish, on the same GPU stream. Includes scheduling, the event between the kernels, and subsequent NVMe waves. |
 | `gpu_issue_us` | Same start event to the event after the first issue kernel. |
 | `cpu_ready_us` | Host monotonic clock from building request descriptors through stream synchronization. Includes descriptor upload and CPU submission. Reported in eager mode. |
@@ -160,7 +258,7 @@ record SSD working-set size and warmup policy. GPU finish includes polling,
 transport and payload transfer. SSD service time and attention consumer wait
 require dedicated measurements. Verification and copy-back are outside both
 timed intervals. The summary requires a sample for every plan row, excludes
-warmups and reports linear-interpolation P50/P99.
+warmups and reports linear-interpolation P50/P99 by default.
 
 ## Comparing benchmark runs
 
@@ -169,7 +267,7 @@ Choose the timer for the question being measured.
 | Comparison | Timing and workload |
 | --- | --- |
 | GPU enqueue timing | Run `eager` and `prequeued` with the same plan. Compare `gpu_batch_us` and `gpu_issue_us`. The `prequeued` mode adds a 4 ms delay before the start event. This can change GPU state and the idle time seen by the SSD and NIC. For an enqueue-only comparison, use a common batch cadence, log the realized gap between batches, and repeat with the mode order reversed. |
-| Host submit-to-ready latency | Time with `steady_clock` from completion of descriptor upload, immediately before submit, through HIP stream synchronization. Submit and finish back to back with the GPU timing markers omitted. Use the same LBA range and destination layout for a paired comparison. `cpu_ready_us` starts earlier, at descriptor construction. |
+| Host submit-to-ready latency | Use `submit` to time with `steady_clock` from completion of descriptor upload, immediately before submit, through HIP stream synchronization. Submit and finish back to back with the GPU timing markers omitted. Use the same LBA range and destination layout for a paired comparison. `cpu_ready_us` starts earlier, at descriptor construction. |
 | Upstream direct throughput | Use [direct_bench](direct_bench.cc) on an assigned test configuration to reproduce [PR #9](https://github.com/MiniMax-AI/MFlashKV/pull/9). It times host submit-to-ready and reports IOPS and round latency. It samples its exported block range and writes reads into consecutive GPU slots. Record the queue owner, QID, depth, links, SSD load and GPU-to-SSD PCIe path. |
 | Sustained throughput | Use a separate time-based run, and report duration, in-flight batches per stream, IOPS and bandwidth. Community reports include both host and GPU batch percentiles and use a separate timed throughput run. [RoCE example](https://github.com/MiniMax-AI/MFlashKV/pull/11#issuecomment-7574033056) Â· [Local NVMe example](https://github.com/MiniMax-AI/MFlashKV/pull/21#issuecomment-7580980251) |
 
@@ -187,7 +285,10 @@ sha256sum "$work/plans-warmup-first.txt"
 
 Use that plan for both benchmark arms and for the summary.
 
-Report the percentile method alongside results. The replay summarizer uses
-linear interpolation. For a `direct_bench` comparison, also compute percentiles
-from sorted formal samples at zero-based index `floor(q * (N - 1))`. Keep both
-the CPU and GPU batch timings when collecting a community comparison.
+Report the percentile method alongside results. The default uses linear
+interpolation. Pass `--floor` for P50, P95 and P99 at sorted zero-based
+index `floor(q * (N - 1))`. For `submit`, the same option reports
+`timed_iops` as measured page commands divided by the sum of measured
+seconds. This excludes validation and inter-batch gaps. Use a separate
+sustained run for throughput. For GPU event comparisons, retain the
+corresponding timing mode and its warmup policy.
