@@ -143,6 +143,19 @@ def read_samples(path, plan_keys, timing, values):
             if int(row["nvme_pages"]) != pages:
                 raise ValueError(f"NVMe page count differs for {key}")
             submit = row.get("cpu_submit_us", "")
+            probe = ("gpu_ready_us", "gpu_consumed_us", "cpu_observed_us")
+            if mode in ("host-gated", "stream", "graph"):
+                if any(row[m] for m in metrics) or row.get("gate_held") or submit:
+                    raise ValueError(f"mixed probe and legacy timing for {key}")
+                ready, consumed, observed = (float(row[m]) for m in probe)
+                if not (0 < ready <= consumed < math.inf and 0 < observed < math.inf):
+                    raise ValueError(f"invalid read chain timing for {key}")
+                if rep >= 0:
+                    for metric, value in zip(probe, (ready, consumed, observed)):
+                        values[pages, metric].append(value)
+                continue
+            if any(row.get(m) for m in probe):
+                raise ValueError(f"unexpected read chain timing for {key}")
             if mode == "submit":
                 if any(row[m] for m in metrics) or row.get("gate_held") or not 0 < float(submit) < math.inf:
                     raise ValueError(f"invalid submit timing for {key}")

@@ -108,6 +108,26 @@ class LatencyTest(unittest.TestCase):
         runs[1].with_name("plan.txt").write_text("7 0 1 3 0\n")
         self.cli("summarize", plan, *runs, fail=True)
 
+    def test_read_chain(self):
+        plan = self.root / "plan"
+        plan.write_text("7 -1 1 0 0\n7 0 1 0 0\n")
+        path = self.root / "samples.csv"
+        header = ("seed,rep,pages,gpu_batch_us,gpu_issue_us,cpu_ready_us,nvme_pages,"
+                  "link_failures,page_errors,status_errors,timing,gate_held,"
+                  "gpu_ready_us,gpu_consumed_us,cpu_observed_us\n")
+        for mode in ("host-gated", "stream", "graph"):
+            warm = f"7,-1,1,,,,1,0,0,0,{mode},,8,10,15\n"
+            row = f"7,0,1,,,,1,0,0,0,{mode},,350,354,2050\n"
+            path.write_text(header + warm + row)
+            out = self.cli("summarize", plan, path, "--floor")
+            for metric, value in (("gpu_ready", 350), ("gpu_consumed", 354), ("cpu_observed", 2050)):
+                self.assertIn(f"1,{mode},{metric}_us,1,{value}.000,{value}.000,{value}.000,,floor", out)
+            for bad in (row.replace("354", "349"), row.replace("2050", "nan"),
+                        row.replace("350", "0"), row.replace(mode, "submit"),
+                        row.replace(",,,,1", ",1,,,1"), row.replace(",0,0,0,", ",0,0,1,")):
+                path.write_text(header + warm + bad)
+                self.cli("summarize", plan, path, "--floor", fail=True)
+
     def test_event_modes(self):
         plan = self.root / "plan"
         plan.write_text("7 0 1 0 0\n")

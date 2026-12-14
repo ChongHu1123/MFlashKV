@@ -2,7 +2,7 @@
 #include "common.hpp"
 namespace io = mflashkv::hip;
 #else
-#include "direct.hpp"
+#include "read_chain.hpp"
 namespace io = mflashkv::hip::direct;
 #endif
 
@@ -158,7 +158,19 @@ std::vector<uint8_t> load_fixture(const char* path) {
     return bytes;
 }
 
+bool probe_mode(const std::string& mode) {
+#ifndef LATENCY_RDMA
+    return mode == "host-gated" || mode == "stream" || mode == "graph";
+#else
+    (void)mode;
+    return false;
+#endif
+}
+
 struct Sweep {
+#ifndef LATENCY_RDMA
+    example::ReadChain chain;
+#endif
     Timeline time;
     io::IoContext* context = nullptr;
     io::IoLink link{};
@@ -269,7 +281,8 @@ struct Sweep {
 
     void sample(std::ostream& csv, const Batch& batch, const std::string& mode, unsigned credits) {
         const bool prequeued = mode == "prequeued";
-        const bool submit_only = mode == "submit";
+        const bool probe = probe_mode(mode);
+        const bool submit_only = mode == "submit" || probe;
         const unsigned pages = batch.source.size();
         const auto slots = 2 * pages + 2;
         const auto bytes = slots * kBlockBytes;
@@ -300,18 +313,25 @@ struct Sweep {
         else
             check(hipEventRecord(time.start, time.stream));
         const auto submit_start = submit_only ? Clock::now() : cpu_start;
-        check(io::submit_batches(descriptor, 1, time.stream, Operation::Read), "submit");
-        if (!submit_only)
-            check(hipEventRecord(time.issued, time.stream));
-        check(io::finish_batches(descriptor, 1, time.stream), "finish");
-        if (!submit_only)
-            check(hipEventRecord(time.done, time.stream));
         bool gate_held = false;
-        if (prequeued) {
-            const auto result = hipEventQuery(time.gate);
-            gate_held = result == hipErrorNotReady;
-            if (!gate_held)
-                check(result);
+#ifndef LATENCY_RDMA
+        if (probe) {
+            chain.launch(time.stream, descriptor, mode == "host-gated");
+        } else
+#endif
+        {
+            check(io::submit_batches(descriptor, 1, time.stream, Operation::Read), "submit");
+            if (!submit_only)
+                check(hipEventRecord(time.issued, time.stream));
+            check(io::finish_batches(descriptor, 1, time.stream), "finish");
+            if (!submit_only)
+                check(hipEventRecord(time.done, time.stream));
+            if (prequeued) {
+                const auto result = hipEventQuery(time.gate);
+                gate_held = result == hipErrorNotReady;
+                if (!gate_held)
+                    check(result);
+            }
         }
         check(hipStreamSynchronize(time.stream));
         const double wall = host_us(submit_start);
@@ -358,6 +378,14 @@ struct Sweep {
             << ',' << mode << ',';
         if (prequeued)
             csv << gate_held;
+#ifndef LATENCY_RDMA
+        if (probe) {
+            const auto t = chain.verify(host_requests, pages, fixture.data());
+            const double us_per_tick = 1000.0 / time.khz;
+            csv << ',' << (t.ready - t.begin) * us_per_tick
+                << ',' << (t.consumed - t.begin) * us_per_tick << ',' << wall;
+        } else
+#endif
         if (submit_only)
             csv << ',' << wall;
         csv << '\n';
@@ -392,7 +420,7 @@ int main(int argc, char** argv) try {
         std::cerr << "usage: " << argv[0] << " --clock-check GPU\n"
                   << "       " << argv[0] << " GPU " << (rdma ? "HCA" : "CONTROLLER_OR_TARGET")
                   << " QID QD NSID FIRST_4K_BLOCK FIXTURE PLAN eager|prequeued|submit"
-                  << (rdma ? " TARGET_ENDPOINT RD_ATOMIC" : "") << '\n';
+                  << (rdma ? " TARGET_ENDPOINT RD_ATOMIC" : "|host-gated|stream|graph") << '\n';
         return 2;
     }
     const unsigned gpu = number(argv[1], INT32_MAX);
@@ -403,8 +431,8 @@ int main(int argc, char** argv) try {
     const std::string mode = argv[9];
     const unsigned credits = rdma ? number(argv[11], 16) : 0;
     require(qid && nsid && depth >= 2 && (!rdma || credits), "invalid queue geometry or read credits");
-    require(mode == "eager" || mode == "prequeued" || mode == "submit",
-            "expected eager, prequeued or submit");
+    require(mode == "eager" || mode == "prequeued" || mode == "submit" || probe_mode(mode),
+            "unsupported timing mode for this backend");
     require(!std::ifstream("samples.csv") && !std::ifstream("samples.partial.csv"),
             "sample output exists, use a fresh run directory");
     require(!rdma || !std::ifstream("peer.bin"), "peer.bin exists, use a fresh run directory");
@@ -417,6 +445,10 @@ int main(int argc, char** argv) try {
     {
         Sweep sweep(gpu, fixture, max_pages, depth);
         sweep.open(gpu, argv[2], qid, nsid, first_block, rdma ? argv[10] : nullptr, credits);
+#ifndef LATENCY_RDMA
+        if (probe_mode(mode))
+            sweep.chain.open(sweep.time.stream, sweep.descriptor, max_pages, mode == "graph");
+#endif
         char bdf[20]{};
         check(hipDeviceGetPCIBusId(bdf, sizeof(bdf), gpu));
         std::cout << "gpu_bdf=" << bdf << " wall_clock_khz=" << sweep.time.khz
@@ -427,7 +459,9 @@ int main(int argc, char** argv) try {
         require(bool(csv), "cannot create samples.partial.csv");
         csv << "seed,rep,pages,gpu_batch_us,gpu_issue_us,cpu_ready_us,nvme_pages,sq_waves,cq_doorbells,cq_polls,"
                "rdma_payload_reads,rdma_ops,link_failures,page_errors,status_errors,timing,gate_held";
-        if (mode == "submit")
+        if (probe_mode(mode))
+            csv << ",gpu_ready_us,gpu_consumed_us,cpu_observed_us";
+        else if (mode == "submit")
             csv << ",cpu_submit_us";
         csv << '\n' << std::setprecision(9);
         for (const auto& batch : plan)

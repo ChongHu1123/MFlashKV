@@ -260,6 +260,45 @@ require dedicated measurements. Verification and copy-back are outside both
 timed intervals. The summary requires a sample for every plan row, excludes
 warmups and reports linear-interpolation P50/P99 by default.
 
+### Direct reads with a dependent GPU consumer
+
+Use the same verified fixture, range and plan as for `submit`. In a fresh
+directory per run, replace the timing argument with one of these Direct-only
+modes and summarize each mode separately with `latency.py summarize ... --floor`.
+
+| Mode | Work submitted to the GPU |
+| --- | --- |
+| `host-gated` | Issue and finish the reads. The host synchronizes the stream before launching the consumer. |
+| `stream` | Queue issue, finish and consumption in order on one nonblocking stream. |
+| `graph` | Capture that stream sequence once and replay it with one HIP graph launch per batch. Capture and instantiation happen before the first sample. |
+
+The [consumer](read_chain.hpp) checks the status of each request and copies
+one 32-bit word from each successful page to a GPU buffer. The host checks
+these words against the fixture after timing and still verifies every page,
+guard slot, completion and queue counter. This small probe measures data
+availability for a dependent kernel. A model's attention work will have a
+different cost.
+
+| Field | Clock and interval |
+| --- | --- |
+| `gpu_ready_us` | GPU wall clock from a marker ahead of issue to a marker after finish. |
+| `gpu_consumed_us` | Same GPU start through the last sampled load and a block barrier. Includes any gap before the consumer starts. |
+| `cpu_observed_us` | Host monotonic time after uploads, from just before enqueue to return from synchronization after consumption. |
+
+GPU intervals exclude delays before the first marker executes. Host
+observation includes launch and scheduling delays, including time after the
+GPU finishes. Keep `submit` as the uninstrumented host timer. The probes
+add kernels, so their CPU times include extra work.
+
+For prefetch, keep the read and its dependent work on the same stream, or
+use an event and a device-side wait on the consuming stream. Pre-enqueue
+the consumer before the host does any blocking work. Graph replay still
+needs a host launch. Keep the stream, descriptor addresses, device count,
+registered slots and link alive, and reuse each only after its last consumer.
+Update request contents and the count before replay. Preserve a status check
+before using any returned page. The benchmark waits at the end for validation.
+
+
 ## Comparing benchmark runs
 
 Choose the timer for the question being measured.
