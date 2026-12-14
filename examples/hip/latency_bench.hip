@@ -173,13 +173,14 @@ struct Sweep {
     IoBatch* descriptor = nullptr;
     io::LinkStatistics previous{};
     const std::vector<uint8_t>& fixture;
-    std::vector<uint8_t> expected, received;
+    std::vector<uint8_t> expected;
+    uint8_t* received = nullptr;
     std::vector<IoStatus> statuses;
     unsigned depth;
 
     Sweep(int gpu, const std::vector<uint8_t>& fixture_data, unsigned max_pages, unsigned qd)
         : time(gpu), fixture(fixture_data), expected((2 * max_pages + 2) * kBlockBytes),
-          received(expected.size()), statuses(max_pages), depth(qd) {}
+          statuses(max_pages), depth(qd) {}
 
     ~Sweep() {
         // A partially submitted batch may still reference the registered buffer.
@@ -198,6 +199,7 @@ struct Sweep {
         if (descriptor) (void)hipFree(descriptor);
         if (host_requests) (void)hipHostFree(host_requests);
         if (host_count) (void)hipHostFree(host_count);
+        if (received) (void)hipHostFree(received);
     }
 
     void open(unsigned gpu, const char* device, unsigned qid, unsigned nsid, uint64_t first,
@@ -247,6 +249,8 @@ struct Sweep {
         check(hipMalloc(&requests, capacity * sizeof(*requests)));
         check(hipHostMalloc(&host_requests, capacity * sizeof(*host_requests)));
         check(hipHostMalloc(&host_count, sizeof(*host_count)));
+        // Reuse one pinned D2H verification buffer for all batches, including guard slots.
+        check(hipHostMalloc(&received, expected.size()));
         check(hipMalloc(&status, capacity * sizeof(*status)));
         check(hipMalloc(&count, sizeof(*count)));
         check(hipMalloc(&descriptor, sizeof(*descriptor)));
@@ -315,10 +319,10 @@ struct Sweep {
         const double gpu = submit_only ? 0 : elapsed_us(time.start, time.done);
         const double issue = submit_only ? 0 : elapsed_us(time.start, time.issued);
         check(hipMemcpy(statuses.data(), status, pages * sizeof(*status), hipMemcpyDeviceToHost));
-        check(hipMemcpy(received.data(), destination, bytes, hipMemcpyDeviceToHost));
+        check(hipMemcpy(received, destination, bytes, hipMemcpyDeviceToHost));
         unsigned page_errors = 0, status_errors = 0;
         for (unsigned i = 0; i < slots; ++i) {
-            page_errors += std::memcmp(received.data() + i * kBlockBytes,
+            page_errors += std::memcmp(received + i * kBlockBytes,
                                        expected.data() + i * kBlockBytes, kBlockBytes) != 0;
         }
         for (unsigned i = 0; i < pages; ++i) {
