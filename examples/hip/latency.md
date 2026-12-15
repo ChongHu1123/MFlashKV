@@ -114,7 +114,7 @@ Use the same Python version for regenerating a historical plan.
 | Plan | Relative block for candidate i, 0 through 511 |
 | --- | --- |
 | `compact.txt` | i, within the first 2 MiB |
-| `spread.txt` | i + 512 × region[i], across 32 regions of 2 MiB each |
+| `spread.txt` | `i + 512 * region[i]`, across 32 regions of 2 MiB each |
 
 The spread map assigns one page to each 128 KiB bin. Each group of 32 IDs
 uses a shuffled permutation of the 32 regions. The first and last pages
@@ -179,8 +179,11 @@ python3 "$UTIL" summarize "$pair/spread.txt" \
   "$work"/site*-round*-spread/samples.csv --floor >"$work/spread-summary.csv"
 ```
 
-Each CSV must be complete, including warmups. Multiple input files require
-a matching `plan.txt` beside each CSV. Check that all expected sites and rounds
+Each CSV must be complete, including warmups. The summary checks the bytes
+of any adjacent `plan.txt`, even for one run. With multiple files, every CSV
+must have this archive. Without an archive a single run can only be checked
+by batch keys, which are identical for compact and spread. Keep the archive
+with the results. Check that all expected sites and rounds
 are present (32 runs give 19,200 measured batches per size). The tool pools
 the measured samples before computing percentiles. Compare per-site changes
 alongside the pooled result. A change in namespace address distribution does

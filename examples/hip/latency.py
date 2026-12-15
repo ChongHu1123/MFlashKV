@@ -198,9 +198,9 @@ def summarize(args):
     values = defaultdict(list)
     for path in paths:
         # Compact and spread plans have identical row keys. Check the archived
-        # plan bytes before pooling, even when all batch counts agree.
+        # plan bytes whenever available. Pooling always requires an archive.
         archived = path.with_name("plan.txt")
-        if len(paths) > 1 and archived.read_bytes() != reference:
+        if (len(paths) > 1 or archived.exists()) and archived.read_bytes() != reference:
             raise ValueError(f"plan differs for {path}")
         read_samples(path, plan_keys, timing, values)
     writer = csv.writer(sys.stdout, lineterminator="\n")

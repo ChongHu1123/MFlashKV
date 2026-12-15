@@ -106,6 +106,8 @@ class LatencyTest(unittest.TestCase):
         self.assertIn("1,submit,cpu_submit_us,2,1.500", self.cli("summarize", plan, *runs))
         self.cli("summarize", plan, runs[0], runs[0], fail=True)
         runs[1].with_name("plan.txt").write_text("7 0 1 3 0\n")
+        # A single compact run mislabeled as spread has identical batch keys.
+        self.cli("summarize", plan, runs[1], fail=True)
         self.cli("summarize", plan, *runs, fail=True)
 
     def test_read_chain(self):
