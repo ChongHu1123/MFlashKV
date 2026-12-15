@@ -75,7 +75,7 @@ class LatencyTest(unittest.TestCase):
         self.cli("paired", self.root / "invalid", "--samples", 0, fail=True)
 
     def test_submit_summary(self):
-        plan = self.root / "plan"
+        plan = self.root / "plan.txt"
         self.cli("plan", plan, "--pages", 1, "--seeds", 7, "--warmup", 1, "--samples", 4)
         samples = self.root / "samples.csv"
         header = ("seed,rep,pages,gpu_batch_us,gpu_issue_us,cpu_ready_us,nvme_pages,"
@@ -108,10 +108,28 @@ class LatencyTest(unittest.TestCase):
         runs[1].with_name("plan.txt").write_text("7 0 1 3 0\n")
         # A single compact run mislabeled as spread has identical batch keys.
         self.cli("summarize", plan, runs[1], fail=True)
+        self.cli("summarize", plan, runs[1], "--allow-unarchived", fail=True)
         self.cli("summarize", plan, *runs, fail=True)
 
+    def test_missing_archive_requires_explicit_single_run_opt_out(self):
+        plan = self.root / "spread.txt"
+        plan.write_text("7 0 1 3 0\n")
+        samples = self.root / "samples.csv"
+        samples.write_text("seed,rep,pages,gpu_batch_us,gpu_issue_us,cpu_ready_us,nvme_pages,"
+                           "link_failures,page_errors,status_errors,timing,gate_held,cpu_submit_us\n"
+                           "7,0,1,,,,1,0,0,0,submit,,2\n")
+        self.cli("summarize", plan, samples, fail=True)
+        result = subprocess.run([sys.executable, str(UTIL), "summarize", str(plan),
+                                 str(samples), "--allow-unarchived"],
+                                capture_output=True, text=True, check=True)
+        self.assertIn("unverified", result.stderr)
+        self.assertIn("1,submit,cpu_submit_us,1,2.000", result.stdout)
+        other = self.root / "other.csv"
+        other.write_bytes(samples.read_bytes())
+        self.cli("summarize", plan, samples, other, "--allow-unarchived", fail=True)
+
     def test_read_chain(self):
-        plan = self.root / "plan"
+        plan = self.root / "plan.txt"
         plan.write_text("7 -1 1 0 0\n7 0 1 0 0\n")
         path = self.root / "samples.csv"
         header = ("seed,rep,pages,gpu_batch_us,gpu_issue_us,cpu_ready_us,nvme_pages,"
@@ -131,7 +149,7 @@ class LatencyTest(unittest.TestCase):
                 self.cli("summarize", plan, path, "--floor", fail=True)
 
     def test_event_modes(self):
-        plan = self.root / "plan"
+        plan = self.root / "plan.txt"
         plan.write_text("7 0 1 0 0\n")
         samples = self.root / "samples.csv"
         header = ("seed,rep,pages,gpu_batch_us,gpu_issue_us,cpu_ready_us,nvme_pages,"

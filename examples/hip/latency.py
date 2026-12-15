@@ -197,11 +197,17 @@ def summarize(args):
     timing = set()
     values = defaultdict(list)
     for path in paths:
-        # Compact and spread plans have identical row keys. Check the archived
-        # plan bytes whenever available. Pooling always requires an archive.
+        # Compact and spread plans have identical row keys.
         archived = path.with_name("plan.txt")
-        if (len(paths) > 1 or archived.exists()) and archived.read_bytes() != reference:
-            raise ValueError(f"plan differs for {path}")
+        try:
+            actual = archived.read_bytes()
+        except FileNotFoundError:
+            if len(paths) != 1 or not args.allow_unarchived:
+                raise ValueError(f"missing archived plan {archived}") from None
+            print(f"warning: unverified plan for {path}, checking batch keys only", file=sys.stderr)
+        else:
+            if actual != reference:
+                raise ValueError(f"plan differs for {path}")
         read_samples(path, plan_keys, timing, values)
     writer = csv.writer(sys.stdout, lineterminator="\n")
     if args.floor:
@@ -289,6 +295,8 @@ def main():
     summary = commands.add_parser("summarize", help="validate and summarize complete runs")
     summary.add_argument("plan", type=Path)
     summary.add_argument("samples", type=Path, nargs="+", help="complete runs of the same plan and timing mode")
+    summary.add_argument("--allow-unarchived", action="store_true",
+                         help="accept one legacy run missing plan.txt with unverified addresses")
     summary.add_argument("--floor", action="store_true", help="use sorted index floor(q * (N - 1)) and include P95")
     summary.set_defaults(run=summarize)
 

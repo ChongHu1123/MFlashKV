@@ -179,11 +179,13 @@ python3 "$UTIL" summarize "$pair/spread.txt" \
   "$work"/site*-round*-spread/samples.csv --floor >"$work/spread-summary.csv"
 ```
 
-Each CSV must be complete, including warmups. The summary checks the bytes
-of any adjacent `plan.txt`, even for one run. With multiple files, every CSV
-must have this archive. Without an archive a single run can only be checked
-by batch keys, which are identical for compact and spread. Keep the archive
-with the results. Check that all expected sites and rounds
+Each CSV must be complete, including warmups. Save the plan as `plan.txt`
+beside each CSV before running the benchmark. The summary checks this file
+against the reference plan byte for byte. For one legacy CSV with a missing
+archive, `--allow-unarchived` prints a warning and checks only batch keys.
+These keys are identical for compact and spread. Exclude these unverified
+runs from layout comparisons. The flag cannot override a mismatch or skip
+verification when pooling runs. Check that all expected sites and rounds
 are present (32 runs give 19,200 measured batches per size). The tool pools
 the measured samples before computing percentiles. Compare per-site changes
 alongside the pooled result. A change in namespace address distribution does
@@ -208,8 +210,9 @@ mkdir "$work/direct-eager" "$work/direct-prequeued"
 for timing in eager prequeued; do
   (
     cd "$work/direct-$timing" &&
+    cp "$work/plans.txt" plan.txt &&
     "$BIN/direct_latency_bench" 0 /dev/mflashkv_target 1 256 1 "$FIRST" \
-      "$work/fixture.bin" "$work/plans.txt" "$timing" > run.log 2> >(tee run.err >&2) &&
+      "$work/fixture.bin" plan.txt "$timing" > run.log 2> >(tee run.err >&2) &&
     python3 "$UTIL" summarize "$work/plans.txt" samples.csv > summary.csv
   ) || exit
 done
@@ -219,8 +222,9 @@ For RDMA, export a fresh target endpoint for each run. Match target and
 initiator READ credits (8 below). In a private run directory on the initiator:
 
 ```sh
+cp "$work/plans.txt" plan.txt &&
 "$BIN/rdma_latency_bench" 0 "$INITIATOR_HCA" 1 256 1 "$FIRST" \
-  "$work/fixture.bin" "$work/plans.txt" prequeued "$TARGET_ENDPOINT" 8 > run.log 2> >(tee run.err >&2)
+  "$work/fixture.bin" plan.txt prequeued "$TARGET_ENDPOINT" 8 > run.log 2> >(tee run.err >&2)
 ```
 
 While the initiator waits, transfer its `peer.bin` to the SSD host, run
