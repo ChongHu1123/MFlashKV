@@ -124,6 +124,15 @@ shared by both plans. The default layout seed is 20261214. Use
 candidate have identical bytes, so preserve the plan as evidence of address
 selection. Payload validation alone cannot distinguish those two copies.
 
+For a separate address check, generate a fresh fixture with
+`python3 "$UTIL" paired "$work/tagged" --address-tags`. The first four bytes
+of each page encode its little-endian page number relative to the start of
+the fixture. A misdirected read of the companion copy will now fail both
+the consumer and full-page checks whenever the addresses differ. The
+plans are unchanged. Use the tagged fixture for both preparation and
+verification, keep its manifest, and report these runs separately from
+the equal-payload comparison.
+
 The request generator resets the size order to 1, 64, 150 at each seed
 (3351 and 6789), shuffles the sizes each repetition, and moves all warmups
 to the front without reordering within either group. Each batch samples
@@ -281,7 +290,10 @@ modes and summarize each mode separately with `latency.py summarize ... --floor`
 
 The [consumer](read_chain.hpp) checks the status of each request and copies
 one 32-bit word from each successful page to a GPU buffer. The host checks
-these words against the fixture after timing and still verifies every page,
+these words against the fixture after timing. Before each timed launch,
+including graph replay, the stream resets the timestamps and fills each
+consumer slot with the bitwise complement of its expected word. A skipped
+write cannot pass by reusing a previous sample. The host still verifies every page,
 guard slot, completion and queue counter. This small probe measures data
 availability for a dependent kernel. A model's attention work will have a
 different cost.

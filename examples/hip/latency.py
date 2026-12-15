@@ -97,14 +97,17 @@ def paired(args):
     with (work / "fixture.bin").open("xb") as out:
         for page in range(16384):
             if page < 512 or page in selected:
-                out.write(data[page % 512])
+                payload = data[page % 512]
             else:
-                out.write(hashlib.shake_256(struct.pack("<I", page)).digest(4096))
+                payload = hashlib.shake_256(struct.pack("<I", page)).digest(4096)
+            if args.address_tags:
+                payload = struct.pack("<I", page) + payload[4:]
+            out.write(payload)
 
     files = ("compact.txt", "spread.txt", "fixture.bin")
     manifest = dict(page_bytes=4096, candidates=512, window_pages=16384, pages=pages,
                     seeds=seeds, layout_seed=args.layout_seed, spread_offsets=spread,
-                    warmup=args.warmup, samples=args.samples,
+                    warmup=args.warmup, samples=args.samples, address_tags=args.address_tags,
                     sha256={name: hashlib.sha256((work / name).read_bytes()).hexdigest() for name in files})
     with (work / "manifest.json").open("x", encoding="ascii", newline="\n") as out:
         json.dump(manifest, out, indent=2)
@@ -283,6 +286,8 @@ def main():
     pair = commands.add_parser("paired", help="build matched 2 MiB and 64 MiB plans for 512 candidate pages")
     pair.add_argument("directory", type=Path, help="new directory for both plans and their shared fixture")
     pair.add_argument("--layout-seed", type=int, default=20261214)
+    pair.add_argument("--address-tags", action="store_true",
+                      help="tag each page with its relative block number for address verification")
     pair.add_argument("--warmup", type=int, default=30)
     pair.add_argument("--samples", type=int, default=300)
     pair.set_defaults(run=paired)

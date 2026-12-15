@@ -38,6 +38,7 @@ class LatencyTest(unittest.TestCase):
         work = self.root / "paired"
         self.cli("paired", work)
         manifest = json.loads((work / "manifest.json").read_text())
+        self.assertFalse(manifest["address_tags"])
         for name, expected in manifest["sha256"].items():
             self.assertEqual(hashlib.sha256((work / name).read_bytes()).hexdigest(), expected)
         self.assertEqual(manifest["sha256"]["spread.txt"],
@@ -73,6 +74,23 @@ class LatencyTest(unittest.TestCase):
                                 for r in range(-30, 300) for n in (1, 64, 150)})
         self.cli("paired", work, fail=True)
         self.cli("paired", self.root / "invalid", "--samples", 0, fail=True)
+
+    def test_address_tags_distinguish_copies_without_changing_plans(self):
+        work = self.root / "tagged"
+        self.cli("paired", work, "--address-tags")
+        manifest = json.loads((work / "manifest.json").read_text())
+        self.assertTrue(manifest["address_tags"])
+        self.assertEqual(hashlib.sha256((work / "spread.txt").read_bytes()).hexdigest(),
+                         "7196db3cc247c28561cf19666830fa1a6b459de3aad1d2d42839a9218bb1ba1b")
+        with (work / "fixture.bin").open("rb") as fixture:
+            for i, page in enumerate(manifest["spread_offsets"]):
+                fixture.seek(i * 4096)
+                compact = fixture.read(4096)
+                fixture.seek(page * 4096)
+                spread = fixture.read(4096)
+                self.assertEqual(compact[:4], struct.pack("<I", i))
+                self.assertEqual(spread[:4], struct.pack("<I", page))
+                self.assertEqual(compact[4:], spread[4:])
 
     def test_submit_summary(self):
         plan = self.root / "plan.txt"

@@ -302,6 +302,10 @@ struct Sweep {
         *host_count = pages;
         check(hipMemcpyAsync(requests, host_requests, pages * sizeof(*requests), hipMemcpyHostToDevice, time.stream));
         check(hipMemcpyAsync(count, host_count, sizeof(*count), hipMemcpyHostToDevice, time.stream));
+#ifndef LATENCY_RDMA
+        if (probe)
+            chain.reset(time.stream, host_requests, pages, fixture.data());
+#endif
         if (prequeued) {
             time.delay(4);
             check(hipEventRecord(time.gate, time.stream));

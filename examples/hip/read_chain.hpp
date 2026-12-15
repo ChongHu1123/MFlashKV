@@ -83,6 +83,18 @@ public:
         check(result);
     }
 
+    // Poison the previous sample before timing, even when replaying an
+    // identical plan. No constant sentinel is safe for arbitrary fixtures.
+    void reset(hipStream_t stream, const IoRequest* requests, size_t pages, const uint8_t* fixture) {
+        for (size_t i = 0; i < pages; ++i) {
+            const auto* expected = fixture + requests[i].block_id * kBlockBytes;
+            std::memcpy(host_words + i, expected, sizeof(*words));
+            host_words[i] = ~host_words[i];
+        }
+        check(hipMemcpyAsync(words, host_words, pages * sizeof(*words), hipMemcpyHostToDevice, stream));
+        check(hipMemsetAsync(ticks, 0, sizeof(*ticks), stream));
+    }
+
     // No CPU completion wait before the consumer in stream or graph mode.
     void launch(hipStream_t stream, const IoBatch* batch, bool host_gate) {
         if (exec)
@@ -99,7 +111,8 @@ public:
             if (std::memcmp(host_words + i, expected, sizeof(*words)))
                 throw std::runtime_error("GPU consumer observed incorrect page");
         }
-        if (!(host_ticks->begin < host_ticks->ready && host_ticks->ready <= host_ticks->consumed))
+        if (!host_ticks->begin ||
+            !(host_ticks->begin < host_ticks->ready && host_ticks->ready <= host_ticks->consumed))
             throw std::runtime_error("invalid GPU read timestamps");
         return *host_ticks;
     }
