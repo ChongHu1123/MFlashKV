@@ -33,20 +33,41 @@ all: $(BUILD)/libmflashkv_hip.a $(EXAMPLES)
 $(BUILD):
 	mkdir -p $@
 
-$(BUILD)/%.o: %.cc Makefile | $(BUILD)
+# Record the effective configuration even with a caller-supplied BUILD.
+# A single stamp per phase also handles A -> B -> A in the same directory.
+# Compiler-generated .d files track edits to headers within a checkout.
+COMPILE_CONFIG := $(BUILD)/.compile-config
+LINK_CONFIG := $(BUILD)/.link-config
+quote = '$(subst ','"'"',$(1))'
+compiler := $(shell command -v $(firstword $(HIPCC)))
+# Also detect replacement of the enqueue header and archive with preserved mtimes.
+digest = $(firstword $(shell sha256sum $(call quote,$(1)) 2>/dev/null))
+compile_inputs := $(HIPCC) $(realpath $(compiler)) $(realpath $(XIO)) $(realpath $(XIO_BUILD)) \
+	$(call digest,$(XIO)/src/include/xio.h) $(CPPFLAGS) $(HIPFLAGS)
+link_inputs := $(HIPCC) $(LDFLAGS) $(XIO_LIB) $(realpath $(XIO_LIB)) $(call digest,$(XIO_LIB)) $(XIO_LIBS) $(LDLIBS)
+.PHONY: FORCE
+FORCE:
+$(COMPILE_CONFIG): private inputs := $(compile_inputs)
+$(LINK_CONFIG): private inputs := $(link_inputs)
+$(COMPILE_CONFIG) $(LINK_CONFIG): FORCE | $(BUILD)
+	@set -e; tmp="$@.$$$$"; trap 'rm -f "$$tmp"' EXIT; \
+	printf '%s\n' $(call quote,$(inputs)) > "$$tmp"; \
+	cmp -s "$$tmp" "$@" || mv -f "$$tmp" "$@"
+
+$(BUILD)/%.o: %.cc Makefile $(COMPILE_CONFIG) | $(BUILD)
 	$(HIPCC) $(CPPFLAGS) $(HIPFLAGS) -c $< -o $@
-$(BUILD)/%.o: %.hip Makefile | $(BUILD)
+$(BUILD)/%.o: %.hip Makefile $(COMPILE_CONFIG) | $(BUILD)
 	$(HIPCC) $(CPPFLAGS) $(HIPFLAGS) -c $< -o $@
-$(BUILD)/%.o: $(ROOT)/examples/hip/%.cc Makefile | $(BUILD)
+$(BUILD)/%.o: $(ROOT)/examples/hip/%.cc Makefile $(COMPILE_CONFIG) | $(BUILD)
 	$(HIPCC) $(CPPFLAGS) $(HIPFLAGS) -c $< -o $@
 $(BUILD)/libmflashkv_hip.a: $(OBJECTS)
 	$(RM) $@
 	$(AR) rcs $@ $^
 
-$(BUILD)/direct_latency_bench.o $(BUILD)/rdma_latency_bench.o: $(ROOT)/examples/hip/latency_bench.hip Makefile | $(BUILD)
+$(BUILD)/direct_latency_bench.o $(BUILD)/rdma_latency_bench.o: $(ROOT)/examples/hip/latency_bench.hip Makefile $(COMPILE_CONFIG) | $(BUILD)
 	$(HIPCC) $(CPPFLAGS) $(HIPFLAGS) $(if $(filter $(BUILD)/rdma_latency_bench.o,$@),-DLATENCY_RDMA) -c $< -o $@
 
-$(EXAMPLES): $(BUILD)/%: $(BUILD)/%.o $(BUILD)/libmflashkv_hip.a
-	$(HIPCC) --hip-link -fgpu-rdc $(addprefix --offload-arch=,$(ARCH)) $(LDFLAGS) $^ $(XIO_LIB) $(XIO_LIBS) $(LDLIBS) -o $@
+$(EXAMPLES): $(BUILD)/%: $(BUILD)/%.o $(BUILD)/libmflashkv_hip.a $(XIO_LIB) $(LINK_CONFIG)
+	$(HIPCC) --hip-link -fgpu-rdc $(addprefix --offload-arch=,$(ARCH)) $(LDFLAGS) $(filter-out $(LINK_CONFIG),$^) $(XIO_LIBS) $(LDLIBS) -o $@
 
 -include $(wildcard $(BUILD)/*.d)
