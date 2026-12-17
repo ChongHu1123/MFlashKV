@@ -3,7 +3,8 @@
 This benchmark replays randomized, disjoint source pages into independently
 scattered GPU slots. It uses one GPU, one SSD, one MFlashKV link and one
 outstanding batch. Direct and RDMA share the same workload and validation code.
-Use the same plan and fixture for both.
+Use the same plan and fixture for both. See [Direct sliding](sliding.md)
+for continuous queue refill and same-offset fio replay.
 
 ## Build
 
