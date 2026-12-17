@@ -17,8 +17,13 @@ and
 The RDMA implementation is the same in both snapshots. For new builds, use
 the revision in [rocm-xio.rev](rocm-xio.rev). It includes the
 [fine-grained device SQ/CQ allocation](https://github.com/ROCm/rocm-xio/pull/233)
-used by the XIO local NVMe path. Record the XIO revision with each result so
-the historical and updated builds can be reproduced.
+used by the XIO local NVMe path and the
+[enqueue change](https://github.com/ROCm/rocm-xio/pull/256). The Direct batch
+path still synchronizes the lanes and rings the doorbell with a system fence.
+To reproduce the previous build, substitute
+`3869a9f459db85c99a3a573545b77b1b3465704d` for the revision below, including
+when building the XIO library. Rebuild both projects and record both commits,
+the architecture and providers. These revisions differ by more than #256.
 
 From the MFlashKV root, using a dedicated rocm-xio checkout at the pinned
 revision and with its build prerequisites installed:
